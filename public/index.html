@@ -233,7 +233,7 @@ tr.today td{box-shadow:inset 0 0 0 9999px color-mix(in srgb,var(--yellow) 14%,tr
 .bytype h3{font-size:14px;margin-bottom:8px}
 .bt{display:grid;grid-template-columns:minmax(0,10em) minmax(0,1fr) auto;gap:10px;align-items:center;font-size:14px;padding:4px 0}
 .bt i{display:block;height:10px;background:var(--navy-2)}
-.stockinfo{margin-top:-4px}.stockinfo p{margin:0}
+.bt.stock i{background:var(--yellow)}
 .bt b{font:500 13px var(--mono);text-align:right}
 </style>
 <section class="view" id="v-monthly" hidden>
@@ -257,7 +257,7 @@ tr.today td{box-shadow:inset 0 0 0 9999px color-mix(in srgb,var(--yellow) 14%,tr
       <div><label class="lbl" for="exDate">Date</label><input id="exDate" type="date"></div>
       <div><label class="lbl" for="exNote">Note (optional)</label><input id="exNote" maxlength="120" placeholder="e.g. December rent"></div>
     </div>
-    <p class="hint">Leave date blank to use today. Add only running costs here (rent, salaries, bills, transport). Stock deliveries are not expenses — log them in the Stock Yard.</p>
+    <p class="hint">Leave date blank to use today. Stock deliveries are counted automatically — only add other spending here.</p>
     <button class="btn" style="margin-top:14px">Add expense</button>
   </form>
 
@@ -793,54 +793,49 @@ function monthDays(m) {
   if (m === t.slice(0, 7)) last = +t.slice(8, 10);
   if (m > t.slice(0, 7)) last = 0;
   const days = new Map();
-  for (let d = 1; d <= last; d++) days.set(`${m}-${pad(d)}`, {sales: 0, n: 0, exp: 0, stock: 0});
+  for (let d = 1; d <= last; d++) days.set(`${m}-${pad(d)}`, {sales: 0, n: 0, stock: 0, exp: 0});
   for (const s of S.sales) { const r = days.get(dayOf(s.sold_at)); if (r) { r.sales += s.amount; r.n++; } }
+  for (const b of S.batches) { const r = days.get(b.delivered_on); if (r) r.stock += b.total_cost; }
   for (const e of S.expenses) { const r = days.get(e.spent_on); if (r) r.exp += e.amount; }
-  for (const b of S.batches) { const r = days.get(b.delivered_on); if (r) r.stock += b.total_cost; } // shown for info only
-  // Amount = sales − expenses (rent, salaries…). Stock purchases are NOT subtracted.
-  return [...days].map(([date, r]) => ({date, ...r, diff: r.sales - r.exp}));
+  return [...days].map(([date, r]) => ({date, ...r, spend: r.stock + r.exp, diff: r.sales - r.stock - r.exp}));
 }
 
 function renderMonthly() {
   const inp = $('#monMonth'); if (!inp.value) inp.value = thisMonth();
   const m = inp.value, days = monthDays(m), t = today();
   if (!days.length) { $('#monBody').innerHTML = `<div class="empty"><b>${monthName(m)} hasn't started yet</b>Pick this month or an earlier one.</div>`; return; }
-  const tot = days.reduce((a, r) => ({sales: a.sales + r.sales, n: a.n + r.n, exp: a.exp + r.exp, stock: a.stock + r.stock}), {sales: 0, n: 0, exp: 0, stock: 0});
-  const diff = tot.sales - tot.exp;
+  const tot = days.reduce((a, r) => ({sales: a.sales + r.sales, n: a.n + r.n, stock: a.stock + r.stock, exp: a.exp + r.exp}), {sales: 0, n: 0, stock: 0, exp: 0});
+  const spend = tot.stock + tot.exp, diff = tot.sales - spend;
   const salesDays = days.filter(r => r.n).length;
   const sign = v => `<span class="${v >= 0 ? 'pos' : 'neg'}">${rs(v)}</span>`;
-  const deliveries = S.batches.filter(b => b.delivered_on.startsWith(m)).length;
 
-  // expenses by name (rent, salaries…)
+  // spending by type: stock + each expense name
   const byHead = new Map();
   for (const e of S.expenses) if (e.spent_on.startsWith(m)) byHead.set(e.head_id, (byHead.get(e.head_id) || 0) + e.amount);
-  const types = [...byHead].map(([id, amt]) => ({name: headName(id), amt})).sort((a, b) => b.amt - a.amt);
+  const types = [{name: 'Stock bought', amt: tot.stock, stock: 1}, ...[...byHead].map(([id, amt]) => ({name: headName(id), amt})).sort((a, b) => b.amt - a.amt)].filter(x => x.amt > 0);
   const maxT = Math.max(1, ...types.map(x => x.amt));
 
   $('#monBody').innerHTML = `
-    <div class="scroll"><table class="stack"><thead><tr><th>Date</th><th class="r">Sales (Rs.)</th><th class="r">Expenses (Rs.)</th><th class="r">Difference</th></tr></thead><tbody>
-    ${days.map(r => { const dt = new Date(r.date + 'T12:00'); const z = !r.sales && !r.exp;
+    <div class="scroll"><table class="stack"><thead><tr><th>Date</th><th class="r">Sales (Rs.)</th><th class="r">Stock bought</th><th class="r">Other expenses</th><th class="r">Total spending</th><th class="r">Difference</th></tr></thead><tbody>
+    ${days.map(r => { const dt = new Date(r.date + 'T12:00'); const z = !r.sales && !r.spend;
       return `<tr class="${z ? 'zero' : ''} ${r.date === t ? 'today' : ''}"><td>${pad(dt.getDate())} ${MONTHS[dt.getMonth()].slice(0, 3)} <small class="count">${WD[dt.getDay()]}</small></td>
       <td class="r money">${r.sales ? rs(r.sales) : '—'}${r.n ? ` <small class="count">(${r.n})</small>` : ''}</td>
-      <td class="r money">${r.exp ? rs(r.exp) : '—'}</td>
-      <td class="r money">${z ? '—' : sign(r.diff)}</td></tr>`; }).join('')}
-    </tbody><tfoot><tr><td data-l="">Month total</td><td class="r money" data-l="Sales">${rs(tot.sales)}</td>
-      <td class="r money" data-l="Expenses">${rs(tot.exp)}</td><td class="r money" data-l="Difference">${sign(diff)}</td></tr></tfoot></table></div>
+      <td class="r money">${r.stock ? rs(r.stock) : '—'}</td><td class="r money">${r.exp ? rs(r.exp) : '—'}</td>
+      <td class="r money">${r.spend ? rs(r.spend) : '—'}</td><td class="r money">${z ? '—' : sign(r.diff)}</td></tr>`; }).join('')}
+    </tbody><tfoot><tr><td data-l="">Month total</td><td class="r money" data-l="Sales">${rs(tot.sales)}</td><td class="r money" data-l="Stock bought">${rs(tot.stock)}</td>
+      <td class="r money" data-l="Other expenses">${rs(tot.exp)}</td><td class="r money" data-l="Total spending">${rs(spend)}</td><td class="r money" data-l="Difference">${sign(diff)}</td></tr></tfoot></table></div>
 
     <div class="result">
       <h2>${monthName(m)} result${m === t.slice(0, 7) ? ' (so far)' : ''}</h2>
       <dl class="sum">
         <dt>Total sales</dt><dd>${rs(tot.sales)}</dd>
-        <dt>− Total expenses</dt><dd>${rs(tot.exp)}</dd>
+        <dt>− Total spending</dt><dd>${rs(spend)}</dd>
+        <dt class="sub">Stock bought</dt><dd class="sub">${rs(tot.stock)}</dd>
+        <dt class="sub">Other expenses</dt><dd class="sub">${rs(tot.exp)}</dd>
         <dt class="eq">= Amount</dt><dd class="eq ${diff >= 0 ? 'pos' : 'neg'}">${rs(diff)}</dd>
       </dl>
-      <p class="verdict">${tot.n} sales on ${salesDays} day${salesDays === 1 ? '' : 's'}. Expenses are only what you add in the Expenses tab (rent, salaries, bills…)${tot.exp ? '' : ' — none added for this month yet'}.</p>
-      ${types.length ? `<div class="bytype"><h3>Expenses by type</h3>${types.map(x => `<div class="bt"><span>${esc(x.name)}</span><i style="width:${x.amt / maxT * 100}%"></i><b>${rs(x.amt)}</b></div>`).join('')}</div>` : ''}
-    </div>
-
-    <div class="panel y stockinfo">
-      <span class="lbl">For information — not included above</span>
-      <p>Stock bought this month: <b class="money">${rs(tot.stock)}</b> (${deliveries} deliver${deliveries === 1 ? 'y' : 'ies'}). See the Stock Yard for details.</p>
+      <p class="verdict">${tot.n} sales on ${salesDays} day${salesDays === 1 ? '' : 's'}. ${diff >= 0 ? 'More money came in from sales than went out this month.' : 'More money went out than came in from sales this month.'}</p>
+      ${types.length ? `<div class="bytype"><h3>Spending by type</h3>${types.map(x => `<div class="bt ${x.stock ? 'stock' : ''}"><span>${esc(x.name)}</span><i style="width:${x.amt / maxT * 100}%"></i><b>${rs(x.amt)}</b></div>`).join('')}</div>` : ''}
     </div>`;
 }
 
@@ -851,10 +846,9 @@ $('#monNow').addEventListener('click', () => { $('#monMonth').value = thisMonth(
 $('#monCsv').addEventListener('click', () => {
   const m = $('#monMonth').value || thisMonth(), days = monthDays(m);
   const tot = k => days.reduce((a, r) => a + r[k], 0);
-  download(`monthly-${m}.csv`, csv([['Date', 'Sales (Rs)', 'Number of sales', 'Expenses (Rs)', 'Difference (Rs)'],
-    ...days.map(r => [fmtD(r.date), r.sales.toFixed(2), r.n, r.exp.toFixed(2), r.diff.toFixed(2)]),
-    ['Total', tot('sales').toFixed(2), tot('n'), tot('exp').toFixed(2), tot('diff').toFixed(2)],
-    [], ['Stock bought this month (not included above)', tot('stock').toFixed(2)]]));
+  download(`monthly-${m}.csv`, csv([['Date', 'Sales (Rs)', 'Number of sales', 'Stock bought (Rs)', 'Other expenses (Rs)', 'Total spending (Rs)', 'Difference (Rs)'],
+    ...days.map(r => [fmtD(r.date), r.sales.toFixed(2), r.n, r.stock.toFixed(2), r.exp.toFixed(2), r.spend.toFixed(2), r.diff.toFixed(2)]),
+    ['Total', tot('sales').toFixed(2), tot('n'), tot('stock').toFixed(2), tot('exp').toFixed(2), tot('spend').toFixed(2), tot('diff').toFixed(2)]]));
 });
 
 // ---------- EXPENSES ----------

@@ -12,8 +12,8 @@ each batch once it is sold out.
 | **Stock Yard** | Log a delivery (product, total cost, quantity, date). See active and sold-out batches with avg cost per unit, units remaining, and a month filter. Sell from one specific batch with **Log a sale**. A batch can be deleted only until something is sold from it. |
 | **Record Sale** | Record several products in one go. Each row shows which batches it will draw from before you save, and blocks you if there isn't enough stock. |
 | **Sales Log** | Every sale, filterable by date, product and batch, 15 per page, with totals and CSV export. **Undo** removes a sale and returns its units to the batches they came from. |
-| **Monthly** | Pick a month (or press Prev / Next). Every date is listed with that day's sales, expenses and the difference. At the end: **total sales − total expenses = amount** for the month, and expenses by type (rent, salaries…). Stock bought that month is shown separately for information and is not subtracted. CSV export. |
-| **Expenses** | Create expense names once (Rent, Salaries, Transport…), then record amounts against them with a date and an optional note. Only running costs go here; stock deliveries are logged in the Stock Yard. |
+| **Monthly** | Pick a month (or press Prev / Next). Every date is listed with that day's sales, stock bought, other expenses and the difference. At the end: **total sales − total spending = amount** for the month, and spending by type (stock, rent, wages…). CSV export. |
+| **Expenses** | Create expense names once (Rent, Wages, Transport…), then record amounts against them with a date and an optional note. Stock deliveries are counted as spending automatically, so only add other spending here. |
 | **Margins** | Each sold-out batch: absolute cost, total revenue, net profit and margin %, plus overall totals and CSV export. |
 | **Khaata** | Running purchase/sale ledger for one product: qty in shop and value held in stock at cost. |
 | **Products** | Add and rename products. A product can be deleted only if it was never stocked. |
@@ -104,9 +104,9 @@ npm run dev               # open http://localhost:3000
 - **Revenue per batch**: when one sale spans two batches, its amount is split in
   proportion to the units taken from each.
 - **Net profit** (Margins) = revenue from a sold-out batch − its total cost.
-- **Monthly amount** = all sales received in the month − expenses added in the
-  Expenses tab for that month (rent, salaries, bills…). Stock purchases are not
-  subtracted; they are shown separately for information.
+- **Monthly amount** = all sales received in the month − (stock deliveries paid
+  for in the month + other expenses in the month). It is money in vs money out,
+  so a month where you stock up heavily can show a minus even if sales were good.
 - **Held in stock** (Khaata) is at cost: a delivery adds its total cost; a sale
   subtracts only the cost of the units that left, whatever they sold for.
 
