@@ -1,4 +1,4 @@
-import { route, query, HttpError, intId, posNum, nonNeg, getQuery, needAdmin } from './_lib.js';
+import { route, query, HttpError, intId, posNum, nonNeg, getQuery, needAdmin, LOCK_SQL, lockedMsg } from './_lib.js';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -25,7 +25,11 @@ export default route({
     const id = intId(getQuery(req).id, 'batch');
     const sold = await query(`SELECT EXISTS(SELECT 1 FROM sale_parts WHERE batch_id = $1) AS s`, [id]);
     if (sold.rows[0].s) throw new HttpError(409, 'Sales were recorded from this batch, so it can\'t be deleted');
-    await query(`DELETE FROM batches WHERE id = $1`, [id]);
+    const r = await query(`DELETE FROM batches WHERE id = $1 AND ${LOCK_SQL}`, [id]);
+    if (!r.rowCount) {
+      const e = await query(`SELECT 1 FROM batches WHERE id = $1`, [id]);
+      throw new HttpError(e.rowCount ? 409 : 404, e.rowCount ? lockedMsg('delivery') : 'Batch not found');
+    }
     return { ok: true };
   },
 });

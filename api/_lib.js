@@ -220,6 +220,13 @@ export function roleForPassword(given) {
   return null;
 }
 
+// ---------- 24-hour lock ----------
+// Records (sales, deliveries, expenses) can be changed or deleted only within
+// this many hours of when they were recorded. After that they are locked for everyone.
+export const LOCK_HOURS = 24;
+export const LOCK_SQL = `created_at > now() - interval '${LOCK_HOURS} hours'`;
+export const lockedMsg = what => `This ${what} was recorded more than ${LOCK_HOURS} hours ago, so it is locked and can't be changed or deleted.`;
+
 // ---------- validation ----------
 export function posNum(v, label) {
   const n = Number(v);

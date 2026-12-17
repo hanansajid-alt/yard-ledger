@@ -1,4 +1,4 @@
-import { route, query, HttpError, intId, nonNeg, getQuery } from './_lib.js';
+import { route, query, HttpError, intId, nonNeg, getQuery, LOCK_SQL, lockedMsg } from './_lib.js';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -21,8 +21,11 @@ export default route({
 
   DELETE: async (req) => {
     const id = intId(getQuery(req).id, 'expense');
-    const r = await query(`DELETE FROM expenses WHERE id = $1`, [id]);
-    if (!r.rowCount) throw new HttpError(404, 'Expense not found');
+    const r = await query(`DELETE FROM expenses WHERE id = $1 AND ${LOCK_SQL}`, [id]);
+    if (!r.rowCount) {
+      const e = await query(`SELECT 1 FROM expenses WHERE id = $1`, [id]);
+      throw new HttpError(e.rowCount ? 409 : 404, e.rowCount ? lockedMsg('expense') : 'Expense not found');
+    }
     return { ok: true };
   },
 }, { admin: true });

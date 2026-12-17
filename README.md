@@ -30,10 +30,15 @@ The sign-in screen has one password box; the password decides who you are.
 | Log stock deliveries | ✓ | ✓ |
 | See Stock Yard, Record Sale, Sales Log | ✓ | ✓ |
 | See Monthly, Expenses, Margins, Khaata, Products | ✓ | — |
-| Delete a sale, or all sales of one day | ✓ | — |
-| Edit a sale's amount or date | ✓ | — |
-| Delete a delivery (before anything is sold from it) | ✓ | — |
+| Delete a sale, or all sales of one day (within 24 h) | ✓ | — |
+| Edit a sale's amount or date (within 24 h) | ✓ | — |
+| Delete a delivery (within 24 h, before anything is sold from it) | ✓ | — |
 | Add / rename products, add expenses | ✓ | — |
+
+**24-hour lock:** sales, deliveries and expenses can be edited or deleted only
+within 24 hours of when they were recorded (not the date written on them).
+After that they are locked for everyone, admin included. Product and expense
+names can still be renamed. To change the window, edit `LOCK_HOURS` in `api/_lib.js`.
 
 Deleting a sale returns its units to the batches they came from, so stock,
 margins, khaata and monthly totals stay correct. Editing a sale changes only

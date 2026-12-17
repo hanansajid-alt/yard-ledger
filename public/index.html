@@ -198,6 +198,8 @@ tbody tr:nth-child(even) td{background:color-mix(in srgb,var(--ink) 2.5%,transpa
 td.r,th.r{text-align:right}
 tfoot td{font-weight:600;border-top:2px solid var(--ink)}
 .dayfix{display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between;background:var(--paper);border:1px dashed var(--red);padding:12px 14px;margin:0 0 12px;font-size:14px}
+.dayfix.locked{border-color:var(--line)}
+.lock{display:inline-block;font:500 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);border:1.5px solid var(--line);padding:3px 8px}
 .pager{display:flex;gap:10px;align-items:center;justify-content:center;margin-top:14px;flex-wrap:wrap}
 .tablewrap{margin-bottom:12px}
 @media(max-width:640px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding:8px 0;border-top:1px solid var(--line)}.stack td{border:0;padding:3px 12px 3px 9.5em;text-align:left!important;position:relative}.stack td::before{content:attr(data-l);position:absolute;left:12px;width:8.5em;font:11px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding-top:2px}.stack td:empty{display:none}.stack tfoot tr{border-top:2px solid var(--ink)}}
@@ -309,7 +311,7 @@ tr.today td{box-shadow:inset 0 0 0 9999px color-mix(in srgb,var(--yellow) 14%,tr
   </form>
   <div class="sechead"><h2>Product catalog</h2><span class="sp"></span><span class="count" id="prodCount"></span></div>
   <div id="prodBody"></div>
-  <p class="hint">Products with stock history can be renamed but not deleted, to keep existing stock and sales history intact.</p>
+  <p class="hint">Products with stock history can be renamed but not deleted, to keep existing stock and sales history intact. Sales, deliveries and expenses can be corrected only within 24 hours of being recorded; after that they are locked.</p>
 </section>
 </main>
 </div>
@@ -393,6 +395,11 @@ async function act(btn, fn) {
 
 // ---------- state ----------
 let S = {products: [], batches: [], sales: [], expenseHeads: [], expenses: []};
+// 24-hour lock: entries can be changed only within LOCK_H hours of being recorded (server decides; this mirrors it).
+let LOCK_H = 24, clockSkew = 0;
+const ageMs = iso => Date.now() + clockSkew - Date.parse(iso);
+const isOpen = iso => !!iso && ageMs(iso) < LOCK_H * 3600e3;
+const leftText = iso => { const m = Math.max(0, Math.floor((LOCK_H * 3600e3 - ageMs(iso)) / 60000)); return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m left` : `${m}m left`; };
 let D = {pmap: new Map(), bmap: new Map(), list: []};
 const ui = {logPage: 0, showAllClosed: false};
 
@@ -414,7 +421,10 @@ function derive() {
 async function load() {
   $('#sync').textContent = 'Syncing…';
   try {
+    const t0 = Date.now();
     S = await api('data');
+    if (S.now) clockSkew = Date.parse(S.now) - (t0 + Date.now()) / 2;
+    if (S.lockHours) LOCK_H = S.lockHours;
     if (S.role && S.role !== role) { setRole(S.role); route(); }
     derive(); renderAll();
     $('#sync').textContent = 'Saved · ' + new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
@@ -466,7 +476,7 @@ function card(b) {
     <div class="meter" title="${Math.round(pct)}% left"><i style="width:${pct}%"></i></div>
     <footer>${b.closed
       ? `<span class="depl">DEPLETED</span><span class="pl ${profit >= 0 ? 'pos' : 'neg'}">${profit >= 0 ? '+' : ''}${rs(profit)}</span>`
-      : `<button class="btn sm y" data-act="logsale" data-id="${b.id}">Log a sale</button>${b.used > 0 || !isAdmin() ? '' : `<button class="btn sm danger" data-act="delbatch" data-id="${b.id}">Delete</button>`}`}
+      : `<button class="btn sm y" data-act="logsale" data-id="${b.id}">Log a sale</button>${b.used > 0 || !isAdmin() ? '' : isOpen(b.created_at) ? `<button class="btn sm danger" data-act="delbatch" data-id="${b.id}" title="Can be deleted for 24 hours after it was logged · ${leftText(b.created_at)}">Delete</button>` : ''}`}
     </footer></article>`;
 }
 
@@ -552,9 +562,17 @@ function renderLog() {
     : `<div class="scroll tablewrap"><table class="stack"><thead><tr><th>Date</th><th>Product</th><th>Batches</th><th class="r">Qty sold</th><th class="r">Total received</th>${isAdmin() ? '<th class="r">Admin</th>' : ''}</tr></thead><tbody>
       ${slice.map(s => `<tr><td>${fmtT(s.sold_at)}</td><td>${esc(D.pmap.get(s.product_id)?.name || '—')}</td>
         <td>${s.parts.map(p => 'Batch #' + p.b).join(', ')}</td><td class="r money">${qn(s.qty)}</td><td class="r money">${rs(s.amount)}</td>
-        ${isAdmin() ? `<td class="r"><div class="acts"><button class="btn sm ghost" data-act="editsale" data-id="${s.id}">Edit</button><button class="btn sm danger" data-act="delsale" data-id="${s.id}" title="Delete this sale and return the units to stock">Delete</button></div></td>` : ''}</tr>`).join('')}
+        ${isAdmin() ? `<td class="r">${isOpen(s.created_at)
+          ? `<div class="acts"><button class="btn sm ghost" data-act="editsale" data-id="${s.id}">Edit</button><button class="btn sm danger" data-act="delsale" data-id="${s.id}" title="Delete this sale and return the units to stock">Delete</button></div><small class="count">${leftText(s.created_at)}</small>`
+          : `<span class="lock" title="Recorded more than ${LOCK_H} hours ago — can't be changed">Locked</span>`}</td>` : ''}</tr>`).join('')}
       </tbody>${filtered ? `<tfoot><tr><td data-l="Filtered total">Filtered total</td><td></td><td></td><td class="r money" data-l="Qty">${qn(sumQ)}</td><td class="r money" data-l="Received">${rs(sumA)}</td>${isAdmin() ? '<td></td>' : ''}</tr></tfoot>` : ''}</table></div>
-      ${isAdmin() && $('#fDate').value && !$('#fProd').value ? `<div class="dayfix"><span>Recorded wrong on ${fmtD($('#fDate').value)}? Delete all ${list.length} sale${list.length > 1 ? 's' : ''} of this day (${rs(sumA)}). Units go back to stock.</span><button class="btn sm danger" data-act="delday">Delete whole day</button></div>` : ''}
+      ${isAdmin() && $('#fDate').value && !$('#fProd').value ? (() => {
+        const open = list.filter(x => isOpen(x.created_at)), locked = list.length - open.length, amt = open.reduce((a, x) => a + x.amount, 0);
+        if (!open.length) return `<div class="dayfix locked"><span>All sales of ${fmtD($('#fDate').value)} were recorded more than ${LOCK_H} hours ago and are locked.</span></div>`;
+        return `<div class="dayfix"><span>Recorded wrong on ${fmtD($('#fDate').value)}? ${locked
+          ? `Delete the ${open.length} sale${open.length > 1 ? 's' : ''} still within ${LOCK_H} hours (${rs(amt)}). ${locked} older sale${locked > 1 ? 's are' : ' is'} locked and will stay.`
+          : `Delete all ${list.length} sale${list.length > 1 ? 's' : ''} of this day (${rs(amt)}).`} Units go back to stock.</span><button class="btn sm danger" data-act="delday">${locked ? 'Delete unlocked sales' : 'Delete whole day'}</button></div>`;
+      })() : ''}
       <div class="pager"><button class="btn ghost sm" data-act="pg" data-d="-1" ${ui.logPage ? '' : 'disabled'}>← Prev</button>
       <span class="count">${list.length} sale${list.length === 1 ? '' : 's'} · page ${ui.logPage + 1} of ${pages}</span>
       <button class="btn ghost sm" data-act="pg" data-d="1" ${ui.logPage < pages - 1 ? '' : 'disabled'}>Next →</button></div>`;
@@ -769,7 +787,8 @@ document.addEventListener('click', e => {
   else if (a === 'delsale' && confirmed(btn)) act(btn, async () => { await api('sales?id=' + id, {method: 'DELETE'}); toast('Sale deleted — units returned to stock'); await load(); });
   else if (a === 'editsale') openEdit(id);
   else if (a === 'delday' && confirmed(btn)) act(btn, async () => {
-    const ids = logFiltered().map(s => s.id);
+    const ids = logFiltered().filter(s => isOpen(s.created_at)).map(s => s.id);
+    if (!ids.length) return toast('These sales are locked', true);
     const r = await api('sales?ids=' + ids.join(','), {method: 'DELETE'});
     toast(`${r.deleted} sale${r.deleted > 1 ? 's' : ''} deleted — units returned to stock`); await load();
   });
@@ -873,7 +892,7 @@ function renderExpenses() {
     ? `<div class="empty"><b>No expenses in ${monthName(m)}</b>Add rent, wages or other spending above.</div>`
     : `<div class="scroll"><table class="stack"><thead><tr><th>Date</th><th>Expense</th><th>Note</th><th class="r">Amount</th><th></th></tr></thead><tbody>
       ${list.map(e => `<tr><td>${fmtD(e.spent_on)}</td><td>${esc(headName(e.head_id))}</td><td>${esc(e.note)}</td><td class="r money">${rs(e.amount)}</td>
-        <td class="r"><button class="btn sm danger" data-act="delexp" data-id="${e.id}">Delete</button></td></tr>`).join('')}
+        <td class="r">${isOpen(e.created_at) ? `<button class="btn sm danger" data-act="delexp" data-id="${e.id}" title="${leftText(e.created_at)}">Delete</button>` : `<span class="lock" title="Recorded more than ${LOCK_H} hours ago">Locked</span>`}</td></tr>`).join('')}
       </tbody><tfoot><tr><td data-l="">Total</td><td></td><td></td><td class="r money" data-l="Amount">${rs(total)}</td><td></td></tr></tfoot></table></div>`;
 
   const used = new Set(S.expenses.map(e => e.head_id));
@@ -928,6 +947,8 @@ const toLocalInput = iso => { const d = new Date(iso); return `${ymd(d)}T${pad(d
 function openEdit(id) {
   const s = S.sales.find(x => x.id === id); if (!s) return; edSale = s;
   $('#edSub').textContent = `${D.pmap.get(s.product_id)?.name || ''} · ${qn(s.qty)} units · ${s.parts.map(p => 'Batch #' + p.b).join(', ')}`;
+  if (!isOpen(s.created_at)) return toast(`This sale is older than ${LOCK_H} hours and is locked`, true);
+  $('#edSub').textContent += ` · can be changed for ${leftText(s.created_at)}`;
   $('#eAmt').value = s.amount; $('#eAt').value = toLocalInput(s.sold_at);
   $('#edlg').showModal(); $('#eAmt').focus();
 }

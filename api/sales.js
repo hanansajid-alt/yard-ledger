@@ -1,4 +1,4 @@
-import { route, query, tx, HttpError, intId, posNum, nonNeg, getQuery, needAdmin } from './_lib.js';
+import { route, query, tx, HttpError, intId, posNum, nonNeg, getQuery, needAdmin, LOCK_SQL, lockedMsg } from './_lib.js';
 
 // Record one or more sales in a single transaction.
 // body: { soldAt?: ISO string, items: [{ productId, qty, amount, batchId? }] }
@@ -82,8 +82,11 @@ export default route({
       vals.push(d); sets.push(`sold_at = $${vals.length}`);
     }
     if (!sets.length) throw new HttpError(400, 'Nothing to change');
-    const r = await query(`UPDATE sales SET ${sets.join(', ')} WHERE id = $1 RETURNING id`, vals);
-    if (!r.rowCount) throw new HttpError(404, 'Sale not found');
+    const r = await query(`UPDATE sales SET ${sets.join(', ')} WHERE id = $1 AND ${LOCK_SQL} RETURNING id`, vals);
+    if (!r.rowCount) {
+      const e = await query(`SELECT 1 FROM sales WHERE id = $1`, [id]);
+      throw new HttpError(e.rowCount ? 409 : 404, e.rowCount ? lockedMsg('sale') : 'Sale not found');
+    }
     return { ok: true };
   },
 
@@ -96,8 +99,14 @@ export default route({
     const ids = String(q.ids || q.id || '').split(',').filter(Boolean).map(v => intId(v, 'sale'));
     if (!ids.length) throw new HttpError(400, 'No sale given');
     if (ids.length > 500) throw new HttpError(400, 'Too many sales at once (500 max)');
-    const r = await query(`DELETE FROM sales WHERE id = ANY($1::int[])`, [ids]);
-    if (!r.rowCount) throw new HttpError(404, 'Sale not found');
-    return { ok: true, deleted: r.rowCount };
+    return tx(async c => {
+      const found = await c.query(`SELECT id, ${LOCK_SQL} AS open FROM sales WHERE id = ANY($1::int[]) FOR UPDATE`, [ids]);
+      if (!found.rowCount) throw new HttpError(404, 'Sale not found');
+      const locked = found.rows.filter(r => !r.open).length;
+      if (locked) throw new HttpError(409, locked === 1 && ids.length === 1 ? lockedMsg('sale')
+        : `${locked} of these sales ${locked === 1 ? 'was' : 'were'} recorded more than 24 hours ago and ${locked === 1 ? 'is' : 'are'} locked. Nothing was deleted.`);
+      const r = await c.query(`DELETE FROM sales WHERE id = ANY($1::int[])`, [ids]);
+      return { ok: true, deleted: r.rowCount };
+    });
   },
 });
