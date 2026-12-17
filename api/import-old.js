@@ -18,17 +18,55 @@ async function getJson(path) {
   return r.json();
 }
 
-async function fetchOld() {
-  const [p, s] = await Promise.all([getJson('/api/products'), getJson('/api/stock')]);
-  const first = await getJson('/api/sales-log?page=1&limit=200');
+// Read every page of one sales-log query (filter = extra query string).
+async function allPages(filter) {
+  const first = await getJson(`/api/sales-log?page=1&limit=200${filter}`);
   const limit = first.limit || 200, total = first.total || 0;
   const pages = Math.ceil(total / limit);
-  const rest = await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => getJson(`/api/sales-log?page=${i + 2}&limit=${limit}`)));
-  const sales = [first, ...rest].flatMap(x => x.rows || []);
-  // de-duplicate in case the old site's paging overlaps
-  const seen = new Set();
-  const uniq = sales.filter(x => !seen.has(x.id) && seen.add(x.id));
-  return { products: p.products || [], batches: s.batches || [], sales: uniq, salesTotal: total };
+  const rest = await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => getJson(`/api/sales-log?page=${i + 2}&limit=${limit}${filter}`)));
+  return { total, rows: [first, ...rest].flatMap(x => x.rows || []) };
+}
+
+// Run fns a few at a time so the old site isn't flooded.
+async function inGroups(items, size, fn) {
+  const out = [];
+  for (let i = 0; i < items.length; i += size) out.push(...await Promise.all(items.slice(i, i + size).map(fn)));
+  return out;
+}
+
+async function fetchOld() {
+  const [p, s] = await Promise.all([getJson('/api/products'), getJson('/api/stock')]);
+  const products = p.products || [], batches = s.batches || [];
+  const byId = new Map();
+  const add = rows => { for (const r of rows) if (r && r.id && !byId.has(r.id)) byId.set(r.id, r); };
+
+  // The old site pages with an unstable order (many sales share one timestamp),
+  // so one pass can skip rows. Combine several views until every sale is found.
+  const all = await allPages('');
+  add(all.rows);
+  const total = all.total;
+  const passes = ['full list'];
+  if (byId.size < total) {
+    const productIds = [...new Set([...products.map(x => x.id), ...batches.map(b => b.product_id)])];
+    const per = await inGroups(productIds, 6, id => allPages(`&product_id=${encodeURIComponent(id)}`));
+    // only trust the filter if it really filtered
+    for (const r of per) if (r.total < total) add(r.rows);
+    passes.push('per product');
+  }
+  if (byId.size < total) {
+    const per = await inGroups(batches, 8, b => allPages(`&batch_id=${encodeURIComponent(b.id)}`));
+    for (const r of per) if (r.total < total) add(r.rows);
+    passes.push('per batch');
+  }
+  const productIds = [...new Set([...products.map(x => x.id), ...batches.map(b => b.product_id)])];
+  for (let i = 0; byId.size < total && i < 6; i++) {
+    if (i % 2) {
+      const per = await inGroups(productIds, 6, id => allPages(`&product_id=${encodeURIComponent(id)}`));
+      for (const r of per) if (r.total < total) add(r.rows);
+      passes.push('per product again');
+    } else { add((await allPages('')).rows); passes.push('full list again'); }
+  }
+  return { products, batches, sales: [...byId.values()], salesTotal: total, passes };
 }
 
 // Turn the old data into rows for the new tables and check it adds up.
@@ -119,6 +157,7 @@ function build(old) {
       totalSalesAmount: sum(sales, 'amount'), totalStockCost: sum(batches, 'total_cost'),
       multiBatchSales: { matchedFifo: fifo, solvedFromCost: solved, approximate: cogsOff },
       stockMismatches: mismatches, problems,
+      fetchedWith: old.passes,
       ok: !problems.length && !mismatches.length && sales.length === old.salesTotal,
     },
   };
@@ -136,7 +175,7 @@ export default route({
 
     if (body.dryRun !== false) return { dryRun: true, report: data.report };
     if (!empty) throw new HttpError(409, 'The new database already has batches or sales, so the import was not run (it only runs once, into an empty ledger).');
-    if (data.report.problems.length) throw new HttpError(409, 'The check found problems; the import was not run.');
+    if (!data.report.ok) throw new HttpError(409, 'The check did not fully match the old site, so the import was not run.');
 
     await tx(async c => {
       // products: reuse any product already added in the new app with the same name
