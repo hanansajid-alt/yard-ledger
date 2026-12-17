@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Import from old site — Yard Ledger</title>
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@600&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#ebe7df;--paper:#f5f3ee;--ink:#1d222b;--muted:#6b6862;--line:#d8d3c8;--navy:#1b2a41;--yellow:#f2b92b;--red:#b23a2b;--green:#1f6b3a}
+@media (prefers-color-scheme:dark){:root{--bg:#15181d;--paper:#1f232a;--ink:#ebe7df;--muted:#a19d95;--line:#343943;--red:#ec7a68;--green:#6fcb8d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 'IBM Plex Sans',system-ui,sans-serif}
+header{background:#1b2a41;color:#fff;border-bottom:5px solid var(--yellow);padding:16px 20px}
+h1,h2{font-family:Oswald,Impact,sans-serif;text-transform:uppercase;margin:0}
+h1{font-size:24px}
+main{max-width:760px;margin:auto;padding:24px 20px 60px}
+.panel{background:var(--paper);border:1px solid var(--line);border-left:5px solid var(--navy);padding:20px;margin-bottom:20px}
+.panel.ok{border-left-color:var(--green)}.panel.bad{border-left-color:var(--red)}
+p{margin:0 0 12px}
+.btn{height:46px;padding:0 20px;border:0;border-radius:2px;background:var(--navy);color:#fff;font:600 14px Oswald,sans-serif;letter-spacing:.06em;text-transform:uppercase;cursor:pointer;margin:4px 8px 4px 0}
+.btn.y{background:var(--yellow);color:#1d222b}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+dl{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:0;font-size:15px}
+dt{color:var(--muted)}dd{margin:0;font-family:'IBM Plex Mono',monospace;text-align:right}
+ul{margin:8px 0 0;padding-left:20px;font-size:14px}
+a{color:inherit}
+.small{font-size:14px;color:var(--muted)}
+</style>
+</head>
+<body>
+<header><h1>Yard Ledger · Import from old site</h1></header>
+<main>
+  <div class="panel">
+    <h2 style="font-size:18px;margin-bottom:10px">Copy everything from the old ledger</h2>
+    <p>This copies all products, batches (with their batch numbers) and sales from <b>construction-ledger-v4.vercel.app</b> into this app. The old site is not changed.</p>
+    <p class="small">Step 1 only checks — nothing is saved. Step 2 imports, and only works once, while this ledger has no batches or sales yet.</p>
+    <button class="btn" id="check">1 · Check old data</button>
+    <button class="btn y" id="run" disabled>2 · Import now</button>
+  </div>
+  <div id="out"></div>
+  <p class="small"><a href="/">← Back to the ledger</a></p>
+</main>
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const rs = n => 'Rs. ' + (+n || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const when = iso => iso ? new Date(iso).toLocaleString('en-GB', {dateStyle: 'medium', timeStyle: 'short'}) : '—';
+async function post(body) {
+  const r = await fetch('/api/import-old', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), credentials: 'same-origin'});
+  let d = {}; try { d = await r.json(); } catch {}
+  if (r.status === 401) throw new Error('Please sign in to the ledger as admin first, then come back to this page.');
+  if (!r.ok) throw new Error(d.error || 'Error ' + r.status);
+  return d;
+}
+function show(r, title, done) {
+  const m = r.multiBatchSales, nd = r.newDatabase || {};
+  const ok = r.ok && (done || nd.empty);
+  $('#out').innerHTML = `<div class="panel ${ok ? 'ok' : 'bad'}" id="result">
+    <h2 style="font-size:18px;margin-bottom:12px">${esc(title)}</h2>
+    <dl>
+      <dt>Products</dt><dd>${r.products}</dd>
+      <dt>Batches</dt><dd>${r.batches}</dd>
+      <dt>Sales</dt><dd>${r.sales} of ${r.salesOnOldSite}</dd>
+      <dt>First sale</dt><dd>${when(r.firstSale)}</dd>
+      <dt>Last sale</dt><dd>${when(r.lastSale)}</dd>
+      <dt>All sales together</dt><dd>${rs(r.totalSalesAmount)}</dd>
+      <dt>All stock bought</dt><dd>${rs(r.totalStockCost)}</dd>
+      <dt>Sales split over 2+ batches</dt><dd>${m.matchedFifo + m.solvedFromCost + m.approximate} (exact: ${m.matchedFifo + m.solvedFromCost}${m.approximate ? `, approximate: ${m.approximate}` : ''})</dd>
+      <dt>Stock left matches old site</dt><dd>${r.stockMismatches.length ? 'No — ' + r.stockMismatches.length + ' batch(es) differ' : 'Yes, every batch'}</dd>
+      ${done ? '' : `<dt>This ledger right now</dt><dd>${nd.empty ? 'Empty — ready' : `${nd.batches} batches, ${nd.sales} sales — import blocked`}</dd>`}
+    </dl>
+    ${r.stockMismatches.length ? `<ul>${r.stockMismatches.slice(0, 20).map(x => `<li>Batch #${x.batch}: old site ${x.old_remaining}, here ${x.new_remaining}</li>`).join('')}</ul>` : ''}
+    ${r.problems.length ? `<ul>${r.problems.slice(0, 20).map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
+    ${done ? '<p style="margin-top:14px"><b>Done.</b> <a href="/">Open the ledger</a></p>' : ''}
+  </div>`;
+}
+function fail(e) { $('#out').innerHTML = `<div class="panel bad" id="result"><p>${esc(e.message)}</p></div>`; }
+
+$('#check').onclick = async () => {
+  $('#check').disabled = true; $('#run').disabled = true; $('#out').innerHTML = '<div class="panel" id="result"><p>Reading the old site… (takes a few seconds)</p></div>';
+  try { const d = await post({dryRun: true}); show(d.report, 'Check result (nothing saved yet)'); $('#run').disabled = !(d.report.newDatabase?.empty && !d.report.problems.length); }
+  catch (e) { fail(e); } finally { $('#check').disabled = false; }
+};
+$('#run').onclick = async () => {
+  if ($('#run').dataset.armed !== '1') { $('#run').dataset.armed = '1'; $('#run').textContent = 'Sure? Click again to import'; return; }
+  $('#run').disabled = true; $('#check').disabled = true; $('#out').innerHTML = '<div class="panel" id="result"><p>Importing… don\'t close this page.</p></div>';
+  try { const d = await post({dryRun: false}); show(d.report, 'Imported', true); }
+  catch (e) { fail(e); $('#check').disabled = false; }
+};
+}
+</script>
+</body>
+</html>
