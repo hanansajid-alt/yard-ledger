@@ -29,4 +29,4 @@ export default route({
     await query(`DELETE FROM expense_heads WHERE id = $1`, [id]);
     return { ok: true };
   },
-});
+}, { admin: true });

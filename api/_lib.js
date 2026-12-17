@@ -128,10 +128,13 @@ export async function readBody(req) {
 }
 
 // Wrap a handler: auth check, method routing, error handling.
-export function route(handlers, { auth = true } = {}) {
+// admin: true → every method of this route is admin-only.
+export function route(handlers, { auth = true, admin = false } = {}) {
   return async (req, res) => {
     try {
-      if (auth && !isAuthed(req)) return send(res, 401, { error: 'Not signed in' });
+      req.role = getRole(req);
+      if (auth && !req.role) return send(res, 401, { error: 'Not signed in' });
+      if (admin && req.role !== 'admin') return send(res, 403, { error: 'Only the admin can do this' });
       const h = handlers[req.method];
       if (!h) return send(res, 405, { error: 'Method not allowed' });
       const body = ['POST', 'PATCH', 'PUT'].includes(req.method) ? await readBody(req) : {};
@@ -147,12 +150,17 @@ export function route(handlers, { auth = true } = {}) {
 }
 
 // ---------- auth (signed cookie, no database needed) ----------
+// Two roles:
+//   admin    — ADMIN_PASSWORD. Everything, including deleting and editing.
+//   salesman — SALESMAN_PASSWORD (optional). Records sales and deliveries only.
 const COOKIE = 'yl_session';
 const DAYS = 30;
+const ROLES = ['admin', 'salesman'];
 
 function secret() {
-  const s = process.env.SESSION_SECRET || process.env.ADMIN_PASSWORD;
-  if (!s) throw new HttpError(500, 'ADMIN_PASSWORD is not set');
+  if (!process.env.ADMIN_PASSWORD) throw new HttpError(500, 'ADMIN_PASSWORD is not set');
+  // Changing any password (or SESSION_SECRET) signs everyone out.
+  const s = [process.env.SESSION_SECRET || '', process.env.ADMIN_PASSWORD, process.env.SALESMAN_PASSWORD || ''].join('\u0000');
   return crypto.createHash('sha256').update('yard-ledger:' + s).digest();
 }
 function sign(v) { return crypto.createHmac('sha256', secret()).update(v).digest('base64url'); }
@@ -166,15 +174,22 @@ function cookies(req) {
   return out;
 }
 
-export function isAuthed(req) {
+// Returns 'admin', 'salesman' or null.
+export function getRole(req) {
   const c = cookies(req)[COOKIE];
-  if (!c) return false;
-  const [exp, sig] = c.split('.');
-  if (!exp || !sig || Number(exp) < Date.now()) return false;
+  if (!c) return null;
+  const [role, exp, sig] = c.split('.');
+  if (!ROLES.includes(role) || !exp || !sig || Number(exp) < Date.now()) return null;
+  if (role === 'salesman' && !process.env.SALESMAN_PASSWORD) return null;
   try {
-    const a = Buffer.from(sig), b = Buffer.from(sign(exp));
-    return a.length === b.length && crypto.timingSafeEqual(a, b);
-  } catch { return false; }
+    const a = Buffer.from(sig), b = Buffer.from(sign(role + '.' + exp));
+    return a.length === b.length && crypto.timingSafeEqual(a, b) ? role : null;
+  } catch { return null; }
+}
+export const isAuthed = req => !!getRole(req);
+
+export function needAdmin(req) {
+  if (req.role !== 'admin') throw new HttpError(403, 'Only the admin can do this');
 }
 
 function cookieAttrs(req) {
@@ -182,20 +197,27 @@ function cookieAttrs(req) {
   return `; Path=/; HttpOnly; SameSite=Lax${secure}`;
 }
 
-export function setSession(req, res) {
+export function setSession(req, res, role) {
   const exp = String(Date.now() + DAYS * 864e5);
-  res.setHeader('Set-Cookie', `${COOKIE}=${exp}.${sign(exp)}; Max-Age=${DAYS * 86400}${cookieAttrs(req)}`);
+  res.setHeader('Set-Cookie', `${COOKIE}=${role}.${exp}.${sign(role + '.' + exp)}; Max-Age=${DAYS * 86400}${cookieAttrs(req)}`);
 }
 export function clearSession(req, res) {
   res.setHeader('Set-Cookie', `${COOKIE}=; Max-Age=0${cookieAttrs(req)}`);
 }
 
-export function checkPassword(given) {
-  const real = process.env.ADMIN_PASSWORD;
-  if (!real) throw new HttpError(500, 'ADMIN_PASSWORD is not set');
+function same(given, real) {
   const a = crypto.createHash('sha256').update(String(given || '')).digest();
-  const b = crypto.createHash('sha256').update(real).digest();
+  const b = crypto.createHash('sha256').update(String(real)).digest();
   return crypto.timingSafeEqual(a, b);
+}
+
+// Which role does this password belong to? null if neither.
+export function roleForPassword(given) {
+  const admin = process.env.ADMIN_PASSWORD, sales = process.env.SALESMAN_PASSWORD;
+  if (!admin) throw new HttpError(500, 'ADMIN_PASSWORD is not set');
+  if (same(given, admin)) return 'admin';
+  if (sales && sales !== admin && same(given, sales)) return 'salesman';
+  return null;
 }
 
 // ---------- validation ----------

@@ -25,4 +25,4 @@ export default route({
     if (!r.rowCount) throw new HttpError(404, 'Expense not found');
     return { ok: true };
   },
-});
+}, { admin: true });

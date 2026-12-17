@@ -3,7 +3,8 @@ import { route, query } from './_lib.js';
 // Everything the app needs in one call. The browser works out remaining stock,
 // margins and the khaata from these rows.
 export default route({
-  GET: async () => {
+  GET: async (req) => {
+    const admin = req.role === 'admin';
     const [products, batches, sales, heads, expenses] = await Promise.all([
       query(`SELECT id, name, created_at FROM products ORDER BY lower(name)`),
       query(`
@@ -22,9 +23,9 @@ export default route({
           FROM sales s JOIN sale_parts sp ON sp.sale_id = s.id
          GROUP BY s.id
          ORDER BY s.sold_at DESC, s.id DESC`),
-      query(`SELECT id, name, created_at FROM expense_heads ORDER BY lower(name)`),
-      query(`SELECT id, head_id, spent_on, amount, note FROM expenses ORDER BY spent_on DESC, id DESC`),
+      admin ? query(`SELECT id, name, created_at FROM expense_heads ORDER BY lower(name)`) : { rows: [] },
+      admin ? query(`SELECT id, head_id, spent_on, amount, note FROM expenses ORDER BY spent_on DESC, id DESC`) : { rows: [] },
     ]);
-    return { products: products.rows, batches: batches.rows, sales: sales.rows, expenseHeads: heads.rows, expenses: expenses.rows };
+    return { role: req.role, products: products.rows, batches: batches.rows, sales: sales.rows, expenseHeads: heads.rows, expenses: expenses.rows };
   },
 });

@@ -1,4 +1,4 @@
-import { route, query, HttpError, intId, posNum, nonNeg, getQuery } from './_lib.js';
+import { route, query, HttpError, intId, posNum, nonNeg, getQuery, needAdmin } from './_lib.js';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -21,6 +21,7 @@ export default route({
 
   // Delete a batch only if nothing has been sold from it yet.
   DELETE: async (req) => {
+    needAdmin(req);
     const id = intId(getQuery(req).id, 'batch');
     const sold = await query(`SELECT EXISTS(SELECT 1 FROM sale_parts WHERE batch_id = $1) AS s`, [id]);
     if (sold.rows[0].s) throw new HttpError(409, 'Sales were recorded from this batch, so it can\'t be deleted');

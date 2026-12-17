@@ -21,6 +21,7 @@
 }}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
+body.salesman .admin-only{display:none!important}
 html{scroll-padding-top:80px}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--sans);overflow-x:clip;
   background-image:radial-gradient(color-mix(in srgb,var(--ink) 9%,transparent) 1px,transparent 1.2px);background-size:14px 14px;min-height:100vh}
@@ -65,8 +66,8 @@ input:focus,select:focus{outline:2px solid var(--yellow);outline-offset:0;border
     <div class="tape">Site access only</div>
     <span class="lbl">Yard Ledger</span>
     <h1>Site sign-in</h1>
-    <p>Enter the yard admin password to open the ledger.</p>
-    <label class="lbl" for="pw">Admin password</label>
+    <p>Enter your admin or salesman password to open the ledger.</p>
+    <label class="lbl" for="pw">Password</label>
     <input id="pw" type="password" autocomplete="current-password" required>
     <button class="btn y" id="loginBtn">Unlock ledger</button>
     <p id="loginErr" role="alert"></p>
@@ -82,6 +83,8 @@ header.top .sp{flex:1}
 header.top .btn{background:transparent;border:1.5px solid rgba(255,255,255,.6);height:38px}
 @media(max-width:600px){header.top .in{flex-wrap:nowrap}header.top small{display:none}header.top h1{font-size:20px}header.top .in{padding:12px 16px}}
 @media(max-width:430px){#sync{display:none}}
+#roleBadge{font:500 11px var(--mono);letter-spacing:.12em;text-transform:uppercase;padding:4px 9px;border:1.5px solid var(--yellow);color:var(--yellow)}
+#roleBadge:empty{display:none}
 #sync{font:11px var(--mono);letter-spacing:.08em;text-transform:uppercase;opacity:.75}
 main{max-width:1240px;margin:auto;padding:22px 20px 60px}
 nav.tabs{display:flex;gap:4px;border-bottom:2px solid var(--line);margin-bottom:24px;overflow-x:auto;scrollbar-width:none}
@@ -97,14 +100,14 @@ nav.tabs a[aria-current]{color:var(--ink);border-bottom-color:var(--yellow)}
 <div id="app" hidden>
 <header class="top"><div class="in">
   <h1>Yard Ledger</h1><small>Batch &amp; costing tracker</small>
-  <span class="sp"></span><span id="sync"></span>
+  <span class="sp"></span><span id="sync"></span><span id="roleBadge"></span>
   <button class="btn sm" id="logout">Sign out</button>
 </div></header>
 
 <main>
 <nav class="tabs" id="tabs">
-  <a href="#stock">Stock Yard</a><a href="#sale">Record Sale</a><a href="#log">Sales Log</a><a href="#monthly">Monthly</a><a href="#expenses">Expenses</a>
-  <a href="#margins">Margins</a><a href="#khaata">Khaata</a><a href="#products">Products</a>
+  <a href="#stock">Stock Yard</a><a href="#sale">Record Sale</a><a href="#log">Sales Log</a><a href="#monthly" class="admin-only">Monthly</a><a href="#expenses" class="admin-only">Expenses</a>
+  <a href="#margins" class="admin-only">Margins</a><a href="#khaata" class="admin-only">Khaata</a><a href="#products" class="admin-only">Products</a>
 </nav>
 
 <!-- ================= STOCK YARD ================= -->
@@ -194,6 +197,7 @@ td{padding:10px 12px;border-top:1px solid var(--line);vertical-align:middle}
 tbody tr:nth-child(even) td{background:color-mix(in srgb,var(--ink) 2.5%,transparent)}
 td.r,th.r{text-align:right}
 tfoot td{font-weight:600;border-top:2px solid var(--ink)}
+.dayfix{display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between;background:var(--paper);border:1px dashed var(--red);padding:12px 14px;margin:0 0 12px;font-size:14px}
 .pager{display:flex;gap:10px;align-items:center;justify-content:center;margin-top:14px;flex-wrap:wrap}
 .tablewrap{margin-bottom:12px}
 @media(max-width:640px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding:8px 0;border-top:1px solid var(--line)}.stack td{border:0;padding:3px 12px 3px 9.5em;text-align:left!important;position:relative}.stack td::before{content:attr(data-l);position:absolute;left:12px;width:8.5em;font:11px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding-top:2px}.stack td:empty{display:none}.stack tfoot tr{border-top:2px solid var(--ink)}}
@@ -323,6 +327,16 @@ dialog .row{display:flex;gap:10px;justify-content:flex-end;margin-top:6px}
 #toast.on{opacity:1;transform:translateX(-50%)}
 #toast.err{border-left-color:var(--red)}
 </style>
+<dialog id="edlg">
+  <form id="edForm" method="dialog">
+    <h2>Edit sale</h2>
+    <p class="sub" id="edSub"></p>
+    <div class="f"><label class="lbl" for="eAmt">Total amount (Rs.)</label><input id="eAmt" type="number" inputmode="decimal" step="any" min="0" required></div>
+    <div class="f"><label class="lbl" for="eAt">Date &amp; time</label><input id="eAt" type="datetime-local" required></div>
+    <p class="hint" style="margin:-4px 0 14px">To change the quantity, delete this sale and record it again.</p>
+    <div class="row"><button class="btn ghost" type="button" id="edCancel">Cancel</button><button class="btn y" id="edOk">Save changes</button></div>
+  </form>
+</dialog>
 <dialog id="dlg">
   <form id="dlgForm" method="dialog">
     <h2 id="dlgTitle">Log a sale</h2>
@@ -401,6 +415,7 @@ async function load() {
   $('#sync').textContent = 'Syncing…';
   try {
     S = await api('data');
+    if (S.role && S.role !== role) { setRole(S.role); route(); }
     derive(); renderAll();
     $('#sync').textContent = 'Saved · ' + new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
   } catch (e) {
@@ -429,7 +444,7 @@ function fillSelects() {
   document.querySelectorAll('select.prodsel').forEach(sel => {
     if (document.activeElement === sel) return;
     const v = sel.value;
-    sel.innerHTML = `<option value="">${esc(sel.dataset.ph)}</option>` + opts;
+    sel.innerHTML = `<option value="">${S.products.length || isAdmin() ? esc(sel.dataset.ph) : 'No products yet — ask the admin to add them'}</option>` + opts;
     if ([...sel.options].some(o => o.value === v)) sel.value = v;
   });
 }
@@ -451,7 +466,7 @@ function card(b) {
     <div class="meter" title="${Math.round(pct)}% left"><i style="width:${pct}%"></i></div>
     <footer>${b.closed
       ? `<span class="depl">DEPLETED</span><span class="pl ${profit >= 0 ? 'pos' : 'neg'}">${profit >= 0 ? '+' : ''}${rs(profit)}</span>`
-      : `<button class="btn sm y" data-act="logsale" data-id="${b.id}">Log a sale</button>${b.used > 0 ? '' : `<button class="btn sm danger" data-act="delbatch" data-id="${b.id}">Delete</button>`}`}
+      : `<button class="btn sm y" data-act="logsale" data-id="${b.id}">Log a sale</button>${b.used > 0 || !isAdmin() ? '' : `<button class="btn sm danger" data-act="delbatch" data-id="${b.id}">Delete</button>`}`}
     </footer></article>`;
 }
 
@@ -534,13 +549,14 @@ function renderLog() {
   const filtered = $('#fDate').value || $('#fProd').value;
   $('#logBody').innerHTML = !list.length
     ? `<div class="empty"><b>No sales${filtered ? ' match these filters' : ' yet'}</b>${filtered ? 'Try another date or product.' : 'Record a sale to see it here.'}</div>`
-    : `<div class="scroll tablewrap"><table class="stack"><thead><tr><th>Date</th><th>Product</th><th>Batches</th><th class="r">Qty sold</th><th class="r">Total received</th><th></th></tr></thead><tbody>
+    : `<div class="scroll tablewrap"><table class="stack"><thead><tr><th>Date</th><th>Product</th><th>Batches</th><th class="r">Qty sold</th><th class="r">Total received</th>${isAdmin() ? '<th class="r">Admin</th>' : ''}</tr></thead><tbody>
       ${slice.map(s => `<tr><td>${fmtT(s.sold_at)}</td><td>${esc(D.pmap.get(s.product_id)?.name || '—')}</td>
         <td>${s.parts.map(p => 'Batch #' + p.b).join(', ')}</td><td class="r money">${qn(s.qty)}</td><td class="r money">${rs(s.amount)}</td>
-        <td class="r"><button class="btn sm danger" data-act="delsale" data-id="${s.id}" title="Undo this sale and return the units to stock">Undo</button></td></tr>`).join('')}
-      </tbody>${filtered ? `<tfoot><tr><td data-l="Filtered total">Filtered total</td><td></td><td></td><td class="r money" data-l="Qty">${qn(sumQ)}</td><td class="r money" data-l="Received">${rs(sumA)}</td><td></td></tr></tfoot>` : ''}</table></div>
+        ${isAdmin() ? `<td class="r"><div class="acts"><button class="btn sm ghost" data-act="editsale" data-id="${s.id}">Edit</button><button class="btn sm danger" data-act="delsale" data-id="${s.id}" title="Delete this sale and return the units to stock">Delete</button></div></td>` : ''}</tr>`).join('')}
+      </tbody>${filtered ? `<tfoot><tr><td data-l="Filtered total">Filtered total</td><td></td><td></td><td class="r money" data-l="Qty">${qn(sumQ)}</td><td class="r money" data-l="Received">${rs(sumA)}</td>${isAdmin() ? '<td></td>' : ''}</tr></tfoot>` : ''}</table></div>
+      ${isAdmin() && $('#fDate').value && !$('#fProd').value ? `<div class="dayfix"><span>Recorded wrong on ${fmtD($('#fDate').value)}? Delete all ${list.length} sale${list.length > 1 ? 's' : ''} of this day (${rs(sumA)}). Units go back to stock.</span><button class="btn sm danger" data-act="delday">Delete whole day</button></div>` : ''}
       <div class="pager"><button class="btn ghost sm" data-act="pg" data-d="-1" ${ui.logPage ? '' : 'disabled'}>← Prev</button>
-      <span class="count">${list.length} sales · page ${ui.logPage + 1} of ${pages}</span>
+      <span class="count">${list.length} sale${list.length === 1 ? '' : 's'} · page ${ui.logPage + 1} of ${pages}</span>
       <button class="btn ghost sm" data-act="pg" data-d="1" ${ui.logPage < pages - 1 ? '' : 'disabled'}>Next →</button></div>`;
 }
 
@@ -640,8 +656,12 @@ function download(name, text) {
 
 // ---------- routing ----------
 const TABS = ['stock', 'sale', 'log', 'monthly', 'expenses', 'margins', 'khaata', 'products'];
+const SALES_TABS = ['stock', 'sale', 'log'];
+let role = null;
+const isAdmin = () => role === 'admin';
 function route() {
-  const t = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'stock';
+  const allowed = isAdmin() ? TABS : SALES_TABS;
+  const t = allowed.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'stock';
   TABS.forEach(x => $('#v-' + x).hidden = x !== t);
   document.querySelectorAll('#tabs a').forEach(a => a.toggleAttribute('aria-current', a.getAttribute('href') === '#' + t));
 }
@@ -649,16 +669,21 @@ addEventListener('hashchange', route);
 
 // ---------- auth ----------
 function showLogin() { $('#app').hidden = true; $('#login').hidden = false; setTimeout(() => $('#pw').focus(), 50); }
-function showApp() { $('#login').hidden = true; $('#app').hidden = false; route(); load(); }
+function setRole(r) {
+  role = r;
+  document.body.classList.toggle('salesman', r === 'salesman');
+  $('#roleBadge').textContent = r === 'admin' ? 'Admin' : r === 'salesman' ? 'Salesman' : '';
+}
+function showApp(r) { setRole(r); $('#login').hidden = true; $('#app').hidden = false; route(); load(); }
 
 $('#loginForm').addEventListener('submit', e => {
   e.preventDefault(); $('#loginErr').textContent = '';
   act($('#loginBtn'), async () => {
-    try { await api('login', {method: 'POST', body: {password: $('#pw').value}}); $('#pw').value = ''; showApp(); }
+    try { const r = await api('login', {method: 'POST', body: {password: $('#pw').value}}); $('#pw').value = ''; showApp(r.role); }
     catch (err) { $('#loginErr').textContent = err.message; $('#pw').select(); }
   });
 });
-$('#logout').addEventListener('click', () => act($('#logout'), async () => { await api('logout', {method: 'POST'}); S = {products: [], batches: [], sales: [], expenseHeads: [], expenses: []}; derive(); showLogin(); }));
+$('#logout').addEventListener('click', () => act($('#logout'), async () => { await api('logout', {method: 'POST'}); S = {products: [], batches: [], sales: [], expenseHeads: [], expenses: []}; derive(); setRole(null); showLogin(); }));
 
 // ---------- events ----------
 $('#intake').addEventListener('submit', e => {
@@ -741,7 +766,13 @@ document.addEventListener('click', e => {
   else if (a === 'rename') { renaming = id; renderProducts(); }
   else if (a === 'rencancel') { renaming = null; renderProducts(); }
   else if (a === 'delbatch' && confirmed(btn)) act(btn, async () => { await api('batches?id=' + id, {method: 'DELETE'}); toast(`Batch #${id} deleted`); await load(); });
-  else if (a === 'delsale' && confirmed(btn)) act(btn, async () => { await api('sales?id=' + id, {method: 'DELETE'}); toast('Sale undone — units returned to stock'); await load(); });
+  else if (a === 'delsale' && confirmed(btn)) act(btn, async () => { await api('sales?id=' + id, {method: 'DELETE'}); toast('Sale deleted — units returned to stock'); await load(); });
+  else if (a === 'editsale') openEdit(id);
+  else if (a === 'delday' && confirmed(btn)) act(btn, async () => {
+    const ids = logFiltered().map(s => s.id);
+    const r = await api('sales?ids=' + ids.join(','), {method: 'DELETE'});
+    toast(`${r.deleted} sale${r.deleted > 1 ? 's' : ''} deleted — units returned to stock`); await load();
+  });
   else if (a === 'delprod' && confirmed(btn)) act(btn, async () => { await api('products?id=' + id, {method: 'DELETE'}); toast('Product deleted'); await load(); });
 });
 
@@ -891,6 +922,24 @@ document.addEventListener('click', e => {
   else if (a === 'delhead' && confirmed(btn)) act(btn, async () => { await api('expense-heads?id=' + id, {method: 'DELETE'}); toast('Expense name deleted'); await load(); });
 });
 
+// ---------- edit-sale dialog (admin) ----------
+let edSale = null;
+const toLocalInput = iso => { const d = new Date(iso); return `${ymd(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+function openEdit(id) {
+  const s = S.sales.find(x => x.id === id); if (!s) return; edSale = s;
+  $('#edSub').textContent = `${D.pmap.get(s.product_id)?.name || ''} · ${qn(s.qty)} units · ${s.parts.map(p => 'Batch #' + p.b).join(', ')}`;
+  $('#eAmt').value = s.amount; $('#eAt').value = toLocalInput(s.sold_at);
+  $('#edlg').showModal(); $('#eAmt').focus();
+}
+$('#edCancel').addEventListener('click', () => $('#edlg').close());
+$('#edForm').addEventListener('submit', e => {
+  e.preventDefault();
+  act($('#edOk'), async () => {
+    await api('sales', {method: 'PATCH', body: {id: edSale.id, amount: +$('#eAmt').value, soldAt: localToIso($('#eAt').value)}});
+    $('#edlg').close(); toast('Sale updated'); await load();
+  });
+});
+
 // ---------- log-a-sale dialog (sell from one specific batch) ----------
 let dlgBatch = null;
 function openDlg(id) {
@@ -924,7 +973,7 @@ new MutationObserver(() => {
 
 // ---------- start ----------
 renderRows();
-api('login').then(r => r.authed ? showApp() : showLogin()).catch(() => showLogin());
+api('login').then(r => r.authed ? showApp(r.role) : showLogin()).catch(() => showLogin());
 }
 </script>
 </body>

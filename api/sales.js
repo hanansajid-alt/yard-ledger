@@ -1,4 +1,4 @@
-import { route, query, tx, HttpError, intId, posNum, nonNeg, getQuery } from './_lib.js';
+import { route, query, tx, HttpError, intId, posNum, nonNeg, getQuery, needAdmin } from './_lib.js';
 
 // Record one or more sales in a single transaction.
 // body: { soldAt?: ISO string, items: [{ productId, qty, amount, batchId? }] }
@@ -68,11 +68,36 @@ export default route({
     return { ids };
   },
 
-  // Undo a sale. Its units go back into the batches they came from.
-  DELETE: async (req) => {
-    const id = intId(getQuery(req).id, 'sale');
-    const r = await query(`DELETE FROM sales WHERE id = $1`, [id]);
+  // ADMIN: fix a sale's total amount and/or date-time.
+  // Quantity and batches stay the same, so stock is not affected;
+  // margins and monthly totals simply use the corrected amount.
+  PATCH: async (req, res, body) => {
+    needAdmin(req);
+    const id = intId(body.id, 'sale');
+    const sets = [], vals = [id];
+    if (body.amount !== undefined) { vals.push(nonNeg(body.amount, 'Amount')); sets.push(`amount = $${vals.length}`); }
+    if (body.soldAt) {
+      const d = new Date(body.soldAt);
+      if (isNaN(d)) throw new HttpError(400, 'Bad sale date');
+      vals.push(d); sets.push(`sold_at = $${vals.length}`);
+    }
+    if (!sets.length) throw new HttpError(400, 'Nothing to change');
+    const r = await query(`UPDATE sales SET ${sets.join(', ')} WHERE id = $1 RETURNING id`, vals);
     if (!r.rowCount) throw new HttpError(404, 'Sale not found');
     return { ok: true };
+  },
+
+  // ADMIN: delete one sale (?id=5) or several (?ids=5,6,7, e.g. a whole day).
+  // Their units go back into the batches they came from, so stock,
+  // margins, khaata and monthly totals all stay correct.
+  DELETE: async (req) => {
+    needAdmin(req);
+    const q = getQuery(req);
+    const ids = String(q.ids || q.id || '').split(',').filter(Boolean).map(v => intId(v, 'sale'));
+    if (!ids.length) throw new HttpError(400, 'No sale given');
+    if (ids.length > 500) throw new HttpError(400, 'Too many sales at once (500 max)');
+    const r = await query(`DELETE FROM sales WHERE id = ANY($1::int[])`, [ids]);
+    if (!r.rowCount) throw new HttpError(404, 'Sale not found');
+    return { ok: true, deleted: r.rowCount };
   },
 });

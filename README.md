@@ -20,6 +20,27 @@ each batch once it is sold out.
 
 Works on phones (tables turn into cards) and follows the device's dark mode.
 
+## Admin and salesman
+
+The sign-in screen has one password box; the password decides who you are.
+
+| | Admin (`ADMIN_PASSWORD`) | Salesman (`SALESMAN_PASSWORD`) |
+|---|---|---|
+| Record sales, log a sale from a batch | ✓ | ✓ |
+| Log stock deliveries | ✓ | ✓ |
+| See Stock Yard, Record Sale, Sales Log | ✓ | ✓ |
+| See Monthly, Expenses, Margins, Khaata, Products | ✓ | — |
+| Delete a sale, or all sales of one day | ✓ | — |
+| Edit a sale's amount or date | ✓ | — |
+| Delete a delivery (before anything is sold from it) | ✓ | — |
+| Add / rename products, add expenses | ✓ | — |
+
+Deleting a sale returns its units to the batches they came from, so stock,
+margins, khaata and monthly totals stay correct. Editing a sale changes only
+its amount or date; to change a quantity, delete the sale and record it again.
+These rules are checked on the server, not just hidden in the page.
+Leave `SALESMAN_PASSWORD` unset if you only want the admin login.
+
 ## Project layout
 
 ```
@@ -53,7 +74,8 @@ no separate setup step.
    - `DATABASE_URL` — the connection string from step 1
      (if you created the database from Vercel's Storage tab, `POSTGRES_URL` is
      added for you and also works)
-   - `ADMIN_PASSWORD` — the password for the sign-in screen
+   - `ADMIN_PASSWORD` — the admin password
+   - `SALESMAN_PASSWORD` — optional, the salesman's password (must be different)
    - `SESSION_SECRET` — optional, any long random text
 5. **Deploy.** Open the URL Vercel gives you, sign in, and start by adding your
    products in the **Products** tab.
@@ -96,7 +118,7 @@ backups; you can also export from the Sales Log and Margins tabs as CSV, or run
 
 ## Security notes
 
-- One shared admin password. The sign-in cookie is signed, HttpOnly and lasts
+- One admin password and one optional salesman password. The sign-in cookie is signed, HttpOnly and lasts
   30 days. Wrong passwords are slowed down to discourage guessing.
 - Use a strong password, and only open the site over HTTPS (Vercel does this
   automatically).
