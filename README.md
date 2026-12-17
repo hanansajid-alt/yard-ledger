@@ -49,6 +49,12 @@ in the app are stored hashed in the database. **Forgot the admin password?**
 Change `ADMIN_PASSWORD` in Vercel and redeploy: the Vercel value always wins
 after it is changed.
 
+**Authenticator app (optional, recommended):** in Settings → Authenticator app,
+scan the QR code with Google or Microsoft Authenticator. After that, opening
+Settings needs the admin password **and** the 6-digit code from the phone
+(each code works once). **Lost the phone?** Changing `ADMIN_PASSWORD` in Vercel
+also switches the authenticator off.
+
 Deleting a sale returns its units to the batches they came from, so stock,
 margins, khaata and monthly totals stay correct. Editing a sale changes only
 its amount or date; to change a quantity, delete the sale and record it again.

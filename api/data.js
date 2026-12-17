@@ -1,4 +1,4 @@
-import { route, query, lockHours } from './_lib.js';
+import { route, query, lockHours, getSettings, totpRec } from './_lib.js';
 
 // Everything the app needs in one call. The browser works out remaining stock,
 // margins and the khaata from these rows.
@@ -26,6 +26,6 @@ export default route({
       admin ? query(`SELECT id, name, created_at FROM expense_heads ORDER BY lower(name)`) : { rows: [] },
       admin ? query(`SELECT id, head_id, spent_on, amount, note, created_at, edit_until FROM expenses ORDER BY spent_on DESC, id DESC`) : { rows: [] },
     ]);
-    return { now: new Date().toISOString(), lockHours: await lockHours(), role: req.role, products: products.rows, batches: batches.rows, sales: sales.rows, expenseHeads: heads.rows, expenses: expenses.rows };
+    return { now: new Date().toISOString(), lockHours: await lockHours(), twoStep: admin ? !!totpRec(await getSettings()) : undefined, role: req.role, products: products.rows, batches: batches.rows, sales: sales.rows, expenseHeads: heads.rows, expenses: expenses.rows };
   },
 });

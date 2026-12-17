@@ -184,6 +184,11 @@ export async function getSettings(fresh = false) {
   cache = Object.fromEntries(r.rows.map(x => [x.key, x.value])); cacheAt = Date.now();
   return cache;
 }
+export async function deleteSetting(key, logText) {
+  await query(`DELETE FROM settings WHERE key = $1`, [key]);
+  if (logText) await query(`INSERT INTO settings_log(what) VALUES ($1)`, [logText]);
+  cache = null;
+}
 export async function setSetting(key, value, logText) {
   await query(`INSERT INTO settings(key, value, updated_at) VALUES ($1, $2::jsonb, now())
                ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [key, JSON.stringify(value)]);
@@ -257,6 +262,53 @@ export async function setPassword(role, newPw, logText) {
 export async function turnOffSalesman(logText) {
   await setSetting('salesman_pw', { off: true, envFp: fp(process.env.SALESMAN_PASSWORD) }, logText);
 }
+
+// ---------- authenticator app (TOTP, RFC 6238: 6 digits, 30 seconds) ----------
+// Works with Google Authenticator, Microsoft Authenticator, etc.
+// Changing ADMIN_PASSWORD in Vercel also switches it off (recovery if the phone is lost).
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function b32encode(buf) {
+  let bits = 0, val = 0, out = '';
+  for (const byte of buf) { val = (val << 8) | byte; bits += 8; while (bits >= 5) { out += B32[(val >>> (bits - 5)) & 31]; bits -= 5; } }
+  if (bits > 0) out += B32[(val << (5 - bits)) & 31];
+  return out;
+}
+function b32decode(str) {
+  let bits = 0, val = 0; const out = [];
+  for (const ch of String(str).replace(/=+$/, '').toUpperCase()) {
+    const i = B32.indexOf(ch); if (i < 0) continue;
+    val = (val << 5) | i; bits += 5;
+    if (bits >= 8) { out.push((val >>> (bits - 8)) & 255); bits -= 8; }
+  }
+  return Buffer.from(out);
+}
+export const newTotpSecret = () => b32encode(crypto.randomBytes(20));
+function totpAt(secret, step) {
+  const msg = Buffer.alloc(8); msg.writeBigUInt64BE(BigInt(step));
+  const h = crypto.createHmac('sha1', b32decode(secret)).update(msg).digest();
+  const o = h[h.length - 1] & 15;
+  return String(((h.readUInt32BE(o) & 0x7fffffff) % 1e6)).padStart(6, '0');
+}
+// Returns the matching time step (to stop the same code being reused), or -1.
+export function checkTotp(secret, code, lastStep = -1) {
+  const c = String(code || '').replace(/\s/g, '');
+  if (!/^\d{6}$/.test(c) || !secret) return -1;
+  const now = Math.floor(Date.now() / 30000);
+  for (const d of [0, -1, 1]) {           // allow 30 s clock difference either way
+    const step = now + d;
+    if (step > lastStep && crypto.timingSafeEqual(Buffer.from(totpAt(secret, step)), Buffer.from(c))) return step;
+  }
+  return -1;
+}
+export function totpUri(secret) {
+  return `otpauth://totp/${encodeURIComponent('Yard Ledger:admin')}?secret=${secret}&issuer=${encodeURIComponent('Yard Ledger')}&digits=6&period=30`;
+}
+// The authenticator in force (null if never set up, or reset by changing ADMIN_PASSWORD in Vercel).
+export function totpRec(s) {
+  const rec = s.totp;
+  return rec && rec.secret && rec.envFp === fp(process.env.ADMIN_PASSWORD) ? rec : null;
+}
+export const envAdminFp = () => fp(process.env.ADMIN_PASSWORD);
 
 // ---------- sessions (signed cookies) ----------
 // yl_session = role.version.expiry.signature (30 days)

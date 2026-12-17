@@ -9,7 +9,8 @@
     "start": "node dev-server.js"
   },
   "dependencies": {
-    "pg": "^8.13.1"
+    "pg": "^8.13.1",
+    "qrcode": "^1.5.4"
   },
   "engines": {
     "node": ">=18"

@@ -328,6 +328,12 @@ tr.today td{box-shadow:inset 0 0 0 9999px color-mix(in srgb,var(--yellow) 14%,tr
 .hours{display:flex;gap:10px;align-items:end;flex-wrap:wrap}
 .hours input{width:120px}
 .quick{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.steps{margin:14px 0 12px;padding-left:20px;font-size:14px}
+.steps li{margin-bottom:10px}
+.qr{width:190px;max-width:100%;margin:10px 0 6px;background:#fff;padding:8px;border:1px solid var(--line)}
+.qr svg{display:block;width:100%;height:auto}
+.small{font-size:13px;color:var(--muted)}
+.small code{font:13px var(--mono);color:var(--ink);word-break:break-all}
 .log{list-style:none;margin:0;padding:0;font-size:14px}
 .log li{display:flex;gap:12px;padding:7px 0;border-top:1px solid var(--line)}
 .log li span:first-child{flex:none;width:9.5em;color:var(--muted);font:12px/1.6 var(--mono)}
@@ -341,12 +347,38 @@ tr.today td{box-shadow:inset 0 0 0 9999px color-mix(in srgb,var(--yellow) 14%,tr
     <p>Settings can change passwords and the edit time, so enter the <b>admin password</b> again. They stay open for 10 minutes.</p>
     <label class="lbl" for="vPw">Admin password</label>
     <input id="vPw" type="password" autocomplete="current-password" required>
+    <div id="vCodeBox" hidden style="margin-top:12px">
+      <label class="lbl" for="vCode">6-digit code from your authenticator app</label>
+      <input id="vCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]*" placeholder="123 456">
+    </div>
     <button class="btn y" style="margin-top:12px" id="vBtn">Unlock settings</button>
   </form>
 
   <div id="setBody" hidden>
     <div class="unlockbar"><span class="hint" style="margin:0">Settings are unlocked.</span><button class="btn sm ghost" type="button" id="setLock">Lock settings now</button></div>
     <div class="setgrid">
+      <div class="panel" id="totpPanel">
+        <h2>Authenticator app <span class="pill" id="totpPill"></span></h2>
+        <div id="totpOffBox">
+          <p>Adds a second check: opening Settings will need the admin password <b>and</b> a 6-digit code from your phone. Free, works without internet.</p>
+          <button class="btn y" type="button" id="totpStart">Set up authenticator app</button>
+          <div id="totpSetup" hidden>
+            <ol class="steps">
+              <li>On your phone, install <b>Google Authenticator</b> or <b>Microsoft Authenticator</b> (free).</li>
+              <li>In the app tap <b>+</b> → <b>Scan a QR code</b>, and scan this:
+                <div class="qr" id="totpQr"></div>
+                <span class="small">On this same phone? <a id="totpLink" href="#">Add to authenticator app</a>, or choose “Enter a setup key” and type: <code id="totpKey"></code></span></li>
+              <li>Type the 6-digit code the app shows for <b>Yard Ledger</b>:</li>
+            </ol>
+            <div class="hours"><div><label class="lbl" for="totpCode">Code</label><input id="totpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123 456"></div><button class="btn" type="button" id="totpConfirm">Turn on</button></div>
+          </div>
+        </div>
+        <div id="totpOnBox" hidden>
+          <p><b>On.</b> Opening Settings needs the admin password and the code from your phone. Lost the phone? Changing ADMIN_PASSWORD in Vercel switches this off.</p>
+          <div class="hours"><div><label class="lbl" for="totpOffCode">Code (to turn off)</label><input id="totpOffCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123 456"></div><button class="btn danger" type="button" id="totpOff">Turn off</button></div>
+        </div>
+      </div>
+
       <form class="panel" id="admPwForm" autocomplete="off">
         <h2>Admin password <span class="pill" id="admPill"></span></h2>
         <p>Everyone, including you on other devices, is signed out after a change. This device stays signed in.</p>
@@ -496,6 +528,7 @@ async function load() {
     S = await api('data');
     if (S.now) clockSkew = Date.parse(S.now) - (t0 + Date.now()) / 2;
     if (S.lockHours) LOCK_H = S.lockHours;
+    if ($('#vCodeBox')) $('#vCodeBox').hidden = !S.twoStep;
     if (S.role && S.role !== role) { setRole(S.role); route(); }
     derive(); renderAll();
     $('#sync').textContent = 'Saved · ' + new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
@@ -1039,6 +1072,7 @@ function showSettings(st) {
   setState = st;
   const open = !!(st && st.verifiedUntil > Date.now());
   $('#verifyForm').hidden = open; $('#setBody').hidden = !open;
+  $('#vCodeBox').hidden = !S.twoStep;
   clearInterval(setTick);
   if (!open) { $('#setTimer').textContent = ''; return; }
   const tick = () => {
@@ -1047,6 +1081,15 @@ function showSettings(st) {
     $('#setTimer').textContent = `Locks in ${Math.floor(s / 60)}:${pad(s % 60)}`;
   };
   tick(); setTick = setInterval(tick, 1000);
+  S.twoStep = st.totpOn;
+  $('#totpPill').textContent = st.totpOn ? 'on' : 'off';
+  $('#totpPill').classList.toggle('on', st.totpOn);
+  $('#totpOnBox').hidden = !st.totpOn; $('#totpOffBox').hidden = st.totpOn;
+  if (st.setup) {
+    $('#totpSetup').hidden = false; $('#totpQr').innerHTML = st.setup.svg;
+    $('#totpKey').textContent = st.setup.secret.replace(/(.{4})/g, '$1 ').trim(); $('#totpLink').href = st.setup.uri;
+    $('#totpCode').value = ''; $('#totpCode').focus();
+  } else if (st.totpOn) { $('#totpSetup').hidden = true; $('#totpQr').innerHTML = ''; }
   $('#admPill').textContent = st.adminSetInApp ? 'set in app' : 'from Vercel';
   $('#salPill').textContent = st.salesmanEnabled ? 'on' : 'off';
   $('#salPill').classList.toggle('on', st.salesmanEnabled);
@@ -1069,7 +1112,7 @@ async function setAction(btn, body, done) {
 }
 $('#verifyForm').addEventListener('submit', e => {
   e.preventDefault();
-  setAction($('#vBtn'), {action: 'verify', password: $('#vPw').value}).finally(() => { $('#vPw').value = ''; });
+  setAction($('#vBtn'), {action: 'verify', password: $('#vPw').value, code: $('#vCode').value}).finally(() => { $('#vPw').value = ''; $('#vCode').value = ''; });
 });
 $('#setLock').addEventListener('click', () => act($('#setLock'), async () => { await api('settings', {method: 'POST', body: {action: 'lock'}}); showSettings(null); }));
 $('#admPwForm').addEventListener('submit', e => {
@@ -1090,6 +1133,10 @@ $('#lockForm').addEventListener('submit', e => {
   setAction(e.submitter, {action: 'lockHours', hours: +$('#lockH').value}, 'Edit time saved — applies to new entries').then(() => load());
 });
 document.querySelectorAll('#lockForm [data-h]').forEach(b => b.addEventListener('click', () => { $('#lockH').value = b.dataset.h; }));
+$('#totpStart').addEventListener('click', e => setAction(e.currentTarget, {action: 'totpStart'}));
+$('#totpConfirm').addEventListener('click', e => setAction(e.currentTarget, {action: 'totpConfirm', code: $('#totpCode').value}, 'Authenticator app is on — Settings will ask for its code'));
+$('#totpCode').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#totpConfirm').click(); } });
+$('#totpOff').addEventListener('click', e => setAction(e.currentTarget, {action: 'totpOff', code: $('#totpOffCode').value}, 'Authenticator app turned off').finally(() => { $('#totpOffCode').value = ''; }));
 $('#signOutAll').addEventListener('click', e => { if (confirmed(e.currentTarget)) setAction(e.currentTarget, {action: 'signOutAll'}, 'All other devices are signed out'); });
 addEventListener('hashchange', () => { if (location.hash === '#settings' && isAdmin()) loadSettings(); });
 

@@ -3,7 +3,9 @@ import {
   route, query, HttpError, needAdmin, needVerified, verifiedUntil, setVerified, clearVerified, setSession,
   isAdminPassword, roleForPassword, setPassword, turnOffSalesman, signOutEveryone, setSetting, getSettings,
   passwordInfo, lockHours, MIN_LOCK_HOURS, MAX_LOCK_HOURS,
+  deleteSetting, newTotpSecret, checkTotp, totpUri, totpRec, envAdminFp,
 } from './_lib.js';
+import QRCode from 'qrcode';
 
 const slow = () => new Promise(r => setTimeout(r, 700));
 function checkNew(pw) {
@@ -17,7 +19,7 @@ function checkNew(pw) {
 async function state(req) {
   const s = await getSettings(true);
   const log = await query(`SELECT at, what FROM settings_log ORDER BY at DESC, id DESC LIMIT 20`);
-  return { ...passwordInfo(s), lockHours: await lockHours(), minLock: MIN_LOCK_HOURS, maxLock: MAX_LOCK_HOURS,
+  return { ...passwordInfo(s), totpOn: !!totpRec(s), lockHours: await lockHours(), minLock: MIN_LOCK_HOURS, maxLock: MAX_LOCK_HOURS,
     verifiedUntil: await verifiedUntil(req), log: log.rows };
 }
 
@@ -30,6 +32,12 @@ export default route({
 
     if (a === 'verify') {
       if (!(await isAdminPassword(body.password))) { await slow(); throw new HttpError(403, 'Wrong admin password'); }
+      const t = totpRec(await getSettings(true));
+      if (t) {
+        const step = checkTotp(t.secret, body.code, t.lastStep ?? -1);
+        if (step < 0) { await slow(); throw new HttpError(403, body.code ? 'Wrong or expired code from the authenticator app' : 'Enter the 6-digit code from your authenticator app'); }
+        await setSetting('totp', { ...t, lastStep: step });
+      }
       req.verifiedNow = await setVerified(req, res);
       const st = await state(req); st.verifiedUntil = req.verifiedNow; return st;
     }
@@ -55,6 +63,24 @@ export default route({
       if (!Number.isInteger(h) || h < MIN_LOCK_HOURS || h > MAX_LOCK_HOURS) throw new HttpError(400, `Choose a whole number of hours from ${MIN_LOCK_HOURS} to ${MAX_LOCK_HOURS}`);
       const before = await lockHours();
       if (h !== before) await setSetting('lock_hours', h, `Edit time changed from ${before} to ${h} hours (for new entries)`);
+    } else if (a === 'totpStart') {
+      // new secret, kept as "pending" until the admin proves the phone shows the right code
+      const secret = newTotpSecret(), uri = totpUri(secret);
+      await setSetting('totp_pending', { secret, at: Date.now() });
+      const svg = await QRCode.toString(uri, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
+      const st = await state(req); st.setup = { secret, uri, svg }; return st;
+    } else if (a === 'totpConfirm') {
+      const p = (await getSettings(true)).totp_pending;
+      if (!p || Date.now() - p.at > 15 * 60000) throw new HttpError(400, 'Setup expired. Press "Set up authenticator app" again.');
+      const step = checkTotp(p.secret, body.code);
+      if (step < 0) { await slow(); throw new HttpError(400, 'That code is not right. Check the app shows "Yard Ledger" and try the newest code.'); }
+      await setSetting('totp', { secret: p.secret, envFp: envAdminFp(), lastStep: step, since: new Date().toISOString() }, 'Authenticator app turned on');
+      await deleteSetting('totp_pending');
+    } else if (a === 'totpOff') {
+      const t = totpRec(await getSettings(true));
+      if (!t) throw new HttpError(400, 'The authenticator app is not on');
+      if (checkTotp(t.secret, body.code, -1) < 0) { await slow(); throw new HttpError(400, 'Wrong or expired code from the authenticator app'); }
+      await deleteSetting('totp', 'Authenticator app turned off');
     } else if (a === 'signOutAll') {
       await signOutEveryone('Everyone signed out');
     } else throw new HttpError(400, 'Unknown setting');
