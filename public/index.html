@@ -160,6 +160,19 @@ nav.tabs a[aria-current]{color:var(--ink);border-bottom-color:var(--yellow)}
 
 <!-- ================= RECORD SALE ================= -->
 <style>
+.voice{border:1.5px dashed var(--line);padding:14px;margin:0 0 16px;background:color-mix(in srgb,var(--yellow) 6%,transparent)}
+.vhead{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.vhint{font-size:14px;color:var(--muted);flex:1;min-width:220px}
+.btn.mic{display:inline-flex;gap:8px;align-items:center;background:var(--yellow);color:#1d222b}
+.btn.mic.on{background:var(--red);color:#fff;animation:pulse 1.2s infinite}
+@keyframes pulse{50%{opacity:.7}}
+.vrow{display:flex;gap:10px;align-items:stretch;flex-wrap:wrap}
+.vrow textarea{flex:1;min-width:220px;font:16px/1.4 var(--sans);padding:10px 12px;border:1.5px solid var(--line);background:var(--field);border-radius:2px;resize:vertical}
+.vrow textarea:focus{outline:2px solid var(--yellow);border-color:var(--yellow)}
+.vinfo{font-size:14px;margin-top:10px}
+.vinfo:empty{display:none}
+.vinfo ul{margin:6px 0 0;padding-left:18px}
+.vinfo .ok{color:var(--green)}.vinfo .warn{color:var(--red)}
 .srow{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) 44px;gap:12px;align-items:end;padding:12px 0;border-bottom:1px dashed var(--line)}
 .srow .x{width:44px;padding:0;background:transparent;color:var(--muted);border:1.5px solid var(--line)}
 .srow .x:hover{color:var(--red);border-color:var(--red);background:transparent}
@@ -174,6 +187,19 @@ nav.tabs a[aria-current]{color:var(--ink);border-bottom-color:var(--yellow)}
 <section class="view" id="v-sale" hidden>
   <form class="panel" id="saleForm">
     <h2>Record sale — multiple products</h2>
+    <div class="voice" id="voice">
+      <div class="vhead">
+        <button class="btn mic" type="button" id="micBtn" hidden aria-label="Speak the sale">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V22h2v-3.08A7 7 0 0 0 19 12h-2Z"/></svg>
+          <span id="micLabel">Speak sale</span>
+        </button>
+        <span class="vhint">Say <b>product, quantity, amount</b> — e.g. <i>“Cement Pakistan 20 bags 31 thousand, Bricks number 2, 1000 for 9000”</i></span>
+      </div>
+      <label class="lbl" for="voiceText">What you said (you can also type or correct it)</label>
+      <div class="vrow"><textarea id="voiceText" rows="2" placeholder="Cement Pakistan 20 bags 31000, Sariya 4 33 for 7990"></textarea>
+      <button class="btn" type="button" id="voiceFill">Fill rows</button></div>
+      <div id="voiceInfo" class="vinfo" role="status" aria-live="polite"></div>
+    </div>
     <div style="max-width:300px">
       <label class="lbl" for="saleAt">Sale date &amp; time (applies to all rows below)</label>
       <input id="saleAt" type="datetime-local">
@@ -351,6 +377,7 @@ dialog .row{display:flex;gap:10px;justify-content:flex-end;margin-top:6px}
 </dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 
+<script src="voice-parse.js"></script>
 <script>
 {
 // ---------- helpers ----------
@@ -721,6 +748,75 @@ $('#rows').addEventListener('input', e => {
   const row = e.target.closest('.srow'); if (!row || !e.target.dataset.f) return;
   rows[+row.dataset.i][e.target.dataset.f] = e.target.value; previewRows();
 });
+
+// ---------- voice entry (fills rows; never saves by itself) ----------
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, listening = false, baseText = '';
+function voiceFill() {
+  const text = $('#voiceText').value.trim();
+  const info = $('#voiceInfo');
+  if (!text) { info.innerHTML = ''; return; }
+  if (!window.YLVoice) { info.innerHTML = '<span class="warn">Voice helper did not load. Refresh the page.</span>'; return; }
+  const r = YLVoice.parse(text, S.products);
+  const msgs = [];
+  if (r.items.length) {
+    rows = rows.filter(x => x.p || x.q || x.a);
+    for (const it of r.items) rows.push({p: String(it.productId), q: it.qty != null ? String(it.qty) : '', a: it.amount != null ? String(it.amount) : ''});
+    renderRows();
+    const missing = r.items.filter(it => it.qty == null || it.amount == null).map(it => it.name);
+    msgs.push(`<span class="ok">Filled ${r.items.length} row${r.items.length > 1 ? 's' : ''}: ${r.items.map(it => `${esc(it.name)} · ${it.qty ?? '?'} · ${it.amount != null ? rs(it.amount) : '?'}`).join('; ')}.</span> Check them below, then press <b>Record sale(s)</b>.`);
+    if (missing.length) msgs.push(`<span class="warn">Missing quantity or amount for: ${missing.map(esc).join(', ')} — type it in the row.</span>`);
+  }
+  for (const u of r.unknown) {
+    const w = YLVoice.numberise(YLVoice.words(u)).filter(t => !/^\d/.test(t) && t.length > 2);
+    const near = S.products.filter(p => w.some(t => p.name.toLowerCase().includes(t))).map(p => p.name).slice(0, 4);
+    msgs.push(`<span class="warn">Couldn't tell which product in “${esc(u)}”.</span>${near.length ? ` Did you mean ${near.map(n => '<b>' + esc(n) + '</b>').join(' or ')}? Say the full name.` : ' Say the product name as it is in the Products list.'}`);
+  }
+  if (!r.items.length && !r.unknown.length) msgs.push('<span class="warn">No product name found. Start with the product, then quantity, then amount.</span>');
+  info.innerHTML = msgs.map(m => `<div>${m}</div>`).join('');
+  if (r.items.length) $('#voiceText').value = '';
+}
+$('#voiceFill').addEventListener('click', voiceFill);
+$('#voiceText').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); voiceFill(); } });
+
+function setListening(on) {
+  listening = on;
+  $('#micBtn').classList.toggle('on', on);
+  $('#micLabel').textContent = on ? 'Listening… tap to stop' : 'Speak sale';
+}
+if (SR) {
+  $('#micBtn').hidden = false;
+  $('#micBtn').addEventListener('click', () => {
+    if (listening && rec) { rec.stop(); return; }
+    rec = new SR();
+    rec.lang = 'en-IN';            // South Asian English accent and number words (lakh, thousand)
+    rec.interimResults = true;
+    rec.continuous = false;
+    rec.maxAlternatives = 1;
+    baseText = $('#voiceText').value.trim();
+    rec.onresult = e => {
+      let txt = '';
+      for (const res of e.results) txt += res[0].transcript + ' ';
+      $('#voiceText').value = (baseText ? baseText + ', ' : '') + txt.trim();
+    };
+    rec.onerror = e => {
+      const m = {
+        'not-allowed': 'Microphone is blocked for this site. Allow the microphone in your browser settings, then try again.',
+        'service-not-allowed': 'Voice input is not available in this browser. Type the sale instead, or use your keyboard\u2019s microphone.',
+        'no-speech': 'Didn\u2019t hear anything. Tap the button and speak again.',
+        'network': 'Voice needs internet. Check the connection and try again.',
+        'audio-capture': 'No microphone found.',
+      }[e.error];
+      if (m) $('#voiceInfo').innerHTML = `<span class="warn">${m}</span>`;
+    };
+    rec.onend = () => { setListening(false); if ($('#voiceText').value.trim() !== baseText) voiceFill(); };
+    try { rec.start(); setListening(true); $('#voiceInfo').innerHTML = 'Listening… say product, quantity, amount.'; }
+    catch { setListening(false); }
+  });
+} else {
+  $('#voiceInfo').innerHTML = '<span>Voice button isn\u2019t supported in this browser — tap the box above and use your keyboard\u2019s microphone, then press <b>Fill rows</b>.</span>';
+}
+
 $('#addRow').addEventListener('click', () => { rows.push({p: '', q: '', a: ''}); renderRows(); $('#rp' + (rows.length - 1)).focus(); });
 $('#saleForm').addEventListener('submit', e => {
   e.preventDefault();
