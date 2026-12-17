@@ -107,7 +107,7 @@ nav.tabs a[aria-current]{color:var(--ink);border-bottom-color:var(--yellow)}
 <main>
 <nav class="tabs" id="tabs">
   <a href="#stock">Stock Yard</a><a href="#sale">Record Sale</a><a href="#log">Sales Log</a><a href="#monthly" class="admin-only">Monthly</a><a href="#expenses" class="admin-only">Expenses</a>
-  <a href="#margins" class="admin-only">Margins</a><a href="#khaata" class="admin-only">Khaata</a><a href="#products" class="admin-only">Products</a>
+  <a href="#margins" class="admin-only">Margins</a><a href="#khaata" class="admin-only">Khaata</a><a href="#products" class="admin-only">Products</a><a href="#settings" class="admin-only">Settings</a>
 </nav>
 
 <!-- ================= STOCK YARD ================= -->
@@ -311,7 +311,77 @@ tr.today td{box-shadow:inset 0 0 0 9999px color-mix(in srgb,var(--yellow) 14%,tr
   </form>
   <div class="sechead"><h2>Product catalog</h2><span class="sp"></span><span class="count" id="prodCount"></span></div>
   <div id="prodBody"></div>
-  <p class="hint">Products with stock history can be renamed but not deleted, to keep existing stock and sales history intact. Sales, deliveries and expenses can be corrected only within 24 hours of being recorded; after that they are locked.</p>
+  <p class="hint">Products with stock history can be renamed but not deleted, to keep existing stock and sales history intact. Sales, deliveries and expenses can be corrected only within the edit time set in Settings (24 hours unless changed); after that they are locked.</p>
+</section>
+
+<!-- ================= SETTINGS (admin, needs password again) ================= -->
+<style>
+.verify{max-width:420px}
+.verify p{color:var(--muted);margin:0 0 14px}
+.setgrid{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));align-items:start}
+.setgrid .panel{margin:0}
+.setgrid .panel h2{margin-bottom:6px}
+.setgrid .panel > p{color:var(--muted);font-size:14px;margin:0 0 14px}
+.setgrid .f{margin-bottom:12px}
+.pill{display:inline-block;font:500 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:3px 8px;border:1.5px solid var(--line);color:var(--muted);margin-left:6px;vertical-align:2px}
+.pill.on{border-color:var(--green);color:var(--green)}
+.hours{display:flex;gap:10px;align-items:end;flex-wrap:wrap}
+.hours input{width:120px}
+.quick{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.log{list-style:none;margin:0;padding:0;font-size:14px}
+.log li{display:flex;gap:12px;padding:7px 0;border-top:1px solid var(--line)}
+.log li span:first-child{flex:none;width:9.5em;color:var(--muted);font:12px/1.6 var(--mono)}
+.unlockbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
+</style>
+<section class="view" id="v-settings" hidden>
+  <div class="sechead"><h2>Settings</h2><span class="sp"></span><span class="count" id="setTimer"></span></div>
+
+  <form class="panel verify" id="verifyForm" autocomplete="off">
+    <h2>Confirm it's you</h2>
+    <p>Settings can change passwords and the edit time, so enter the <b>admin password</b> again. They stay open for 10 minutes.</p>
+    <label class="lbl" for="vPw">Admin password</label>
+    <input id="vPw" type="password" autocomplete="current-password" required>
+    <button class="btn y" style="margin-top:12px" id="vBtn">Unlock settings</button>
+  </form>
+
+  <div id="setBody" hidden>
+    <div class="unlockbar"><span class="hint" style="margin:0">Settings are unlocked.</span><button class="btn sm ghost" type="button" id="setLock">Lock settings now</button></div>
+    <div class="setgrid">
+      <form class="panel" id="admPwForm" autocomplete="off">
+        <h2>Admin password <span class="pill" id="admPill"></span></h2>
+        <p>Everyone, including you on other devices, is signed out after a change. This device stays signed in.</p>
+        <div class="f"><label class="lbl" for="admPw1">New admin password</label><input id="admPw1" type="password" autocomplete="new-password" required minlength="8"></div>
+        <div class="f"><label class="lbl" for="admPw2">Type it again</label><input id="admPw2" type="password" autocomplete="new-password" required minlength="8"></div>
+        <button class="btn">Change admin password</button>
+      </form>
+
+      <form class="panel" id="salPwForm" autocomplete="off">
+        <h2>Salesman sign-in <span class="pill" id="salPill"></span></h2>
+        <p>Set a new password to change it or turn the salesman sign-in back on. The salesman is signed out after any change.</p>
+        <div class="f"><label class="lbl" for="salPw1">New salesman password</label><input id="salPw1" type="password" autocomplete="new-password" required minlength="8"></div>
+        <div class="f"><label class="lbl" for="salPw2">Type it again</label><input id="salPw2" type="password" autocomplete="new-password" required minlength="8"></div>
+        <button class="btn">Save salesman password</button>
+        <button class="btn danger" type="button" id="salOff" style="margin-left:6px">Turn off salesman sign-in</button>
+      </form>
+
+      <form class="panel" id="lockForm">
+        <h2>Edit time</h2>
+        <p>How long after recording a sale, delivery or expense it can still be edited or deleted. A change applies to <b>new entries only</b>; entries already recorded keep their time.</p>
+        <div class="hours"><div><label class="lbl" for="lockH">Hours</label><input id="lockH" type="number" inputmode="numeric" min="1" max="168" step="1" required></div><button class="btn">Save edit time</button></div>
+        <div class="quick"><button class="btn sm ghost" type="button" data-h="12">12 h</button><button class="btn sm ghost" type="button" data-h="24">24 h</button><button class="btn sm ghost" type="button" data-h="48">48 h</button><button class="btn sm ghost" type="button" data-h="72">72 h</button></div>
+      </form>
+
+      <div class="panel">
+        <h2>Sign out everyone</h2>
+        <p>Use this if a phone is lost or someone may know a password. Every device must sign in again, except this one.</p>
+        <button class="btn danger" type="button" id="signOutAll">Sign out all devices</button>
+      </div>
+    </div>
+
+    <div class="sechead" style="margin-top:26px"><h2>Settings history</h2></div>
+    <div class="panel y"><ul class="log" id="setLog"></ul></div>
+    <p class="hint">Forgot the admin password? In Vercel → yard-ledger → Settings → Environment Variables, change ADMIN_PASSWORD and redeploy: that new password then works.</p>
+  </div>
 </section>
 </main>
 </div>
@@ -395,11 +465,12 @@ async function act(btn, fn) {
 
 // ---------- state ----------
 let S = {products: [], batches: [], sales: [], expenseHeads: [], expenses: []};
-// 24-hour lock: entries can be changed only within LOCK_H hours of being recorded (server decides; this mirrors it).
+// Edit lock: each sale, delivery and expense can be changed until its own edit_until time
+// (set when recorded = now + the edit window in Settings). The server decides; this mirrors it.
 let LOCK_H = 24, clockSkew = 0;
-const ageMs = iso => Date.now() + clockSkew - Date.parse(iso);
-const isOpen = iso => !!iso && ageMs(iso) < LOCK_H * 3600e3;
-const leftText = iso => { const m = Math.max(0, Math.floor((LOCK_H * 3600e3 - ageMs(iso)) / 60000)); return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m left` : `${m}m left`; };
+const msLeft = until => Date.parse(until) - (Date.now() + clockSkew);
+const isOpen = until => !!until && msLeft(until) > 0;
+const leftText = until => { const m = Math.max(0, Math.floor(msLeft(until) / 60000)); return m >= 1440 ? `${Math.floor(m / 1440)}d ${Math.floor(m % 1440 / 60)}h left` : m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m left` : `${m}m left`; };
 let D = {pmap: new Map(), bmap: new Map(), list: []};
 const ui = {logPage: 0, showAllClosed: false};
 
@@ -476,7 +547,7 @@ function card(b) {
     <div class="meter" title="${Math.round(pct)}% left"><i style="width:${pct}%"></i></div>
     <footer>${b.closed
       ? `<span class="depl">DEPLETED</span><span class="pl ${profit >= 0 ? 'pos' : 'neg'}">${profit >= 0 ? '+' : ''}${rs(profit)}</span>`
-      : `<button class="btn sm y" data-act="logsale" data-id="${b.id}">Log a sale</button>${b.used > 0 || !isAdmin() ? '' : isOpen(b.created_at) ? `<button class="btn sm danger" data-act="delbatch" data-id="${b.id}" title="Can be deleted for 24 hours after it was logged · ${leftText(b.created_at)}">Delete</button>` : ''}`}
+      : `<button class="btn sm y" data-act="logsale" data-id="${b.id}">Log a sale</button>${b.used > 0 || !isAdmin() ? '' : isOpen(b.edit_until) ? `<button class="btn sm danger" data-act="delbatch" data-id="${b.id}" title="Can be deleted until its edit time ends · ${leftText(b.edit_until)}">Delete</button>` : ''}`}
     </footer></article>`;
 }
 
@@ -562,15 +633,15 @@ function renderLog() {
     : `<div class="scroll tablewrap"><table class="stack"><thead><tr><th>Date</th><th>Product</th><th>Batches</th><th class="r">Qty sold</th><th class="r">Total received</th>${isAdmin() ? '<th class="r">Admin</th>' : ''}</tr></thead><tbody>
       ${slice.map(s => `<tr><td>${fmtT(s.sold_at)}</td><td>${esc(D.pmap.get(s.product_id)?.name || '—')}</td>
         <td>${s.parts.map(p => 'Batch #' + p.b).join(', ')}</td><td class="r money">${qn(s.qty)}</td><td class="r money">${rs(s.amount)}</td>
-        ${isAdmin() ? `<td class="r">${isOpen(s.created_at)
-          ? `<div class="acts"><button class="btn sm ghost" data-act="editsale" data-id="${s.id}">Edit</button><button class="btn sm danger" data-act="delsale" data-id="${s.id}" title="Delete this sale and return the units to stock">Delete</button></div><small class="count">${leftText(s.created_at)}</small>`
-          : `<span class="lock" title="Recorded more than ${LOCK_H} hours ago — can't be changed">Locked</span>`}</td>` : ''}</tr>`).join('')}
+        ${isAdmin() ? `<td class="r">${isOpen(s.edit_until)
+          ? `<div class="acts"><button class="btn sm ghost" data-act="editsale" data-id="${s.id}">Edit</button><button class="btn sm danger" data-act="delsale" data-id="${s.id}" title="Delete this sale and return the units to stock">Delete</button></div><small class="count">${leftText(s.edit_until)}</small>`
+          : `<span class="lock" title="Edit time has ended — can't be changed">Locked</span>`}</td>` : ''}</tr>`).join('')}
       </tbody>${filtered ? `<tfoot><tr><td data-l="Filtered total">Filtered total</td><td></td><td></td><td class="r money" data-l="Qty">${qn(sumQ)}</td><td class="r money" data-l="Received">${rs(sumA)}</td>${isAdmin() ? '<td></td>' : ''}</tr></tfoot>` : ''}</table></div>
       ${isAdmin() && $('#fDate').value && !$('#fProd').value ? (() => {
-        const open = list.filter(x => isOpen(x.created_at)), locked = list.length - open.length, amt = open.reduce((a, x) => a + x.amount, 0);
-        if (!open.length) return `<div class="dayfix locked"><span>All sales of ${fmtD($('#fDate').value)} were recorded more than ${LOCK_H} hours ago and are locked.</span></div>`;
+        const open = list.filter(x => isOpen(x.edit_until)), locked = list.length - open.length, amt = open.reduce((a, x) => a + x.amount, 0);
+        if (!open.length) return `<div class="dayfix locked"><span>All sales of ${fmtD($('#fDate').value)} are past their edit time and locked.</span></div>`;
         return `<div class="dayfix"><span>Recorded wrong on ${fmtD($('#fDate').value)}? ${locked
-          ? `Delete the ${open.length} sale${open.length > 1 ? 's' : ''} still within ${LOCK_H} hours (${rs(amt)}). ${locked} older sale${locked > 1 ? 's are' : ' is'} locked and will stay.`
+          ? `Delete the ${open.length} sale${open.length > 1 ? 's' : ''} still within their edit time (${rs(amt)}). ${locked} older sale${locked > 1 ? 's are' : ' is'} locked and will stay.`
           : `Delete all ${list.length} sale${list.length > 1 ? 's' : ''} of this day (${rs(amt)}).`} Units go back to stock.</span><button class="btn sm danger" data-act="delday">${locked ? 'Delete unlocked sales' : 'Delete whole day'}</button></div>`;
       })() : ''}
       <div class="pager"><button class="btn ghost sm" data-act="pg" data-d="-1" ${ui.logPage ? '' : 'disabled'}>← Prev</button>
@@ -673,7 +744,7 @@ function download(name, text) {
 }
 
 // ---------- routing ----------
-const TABS = ['stock', 'sale', 'log', 'monthly', 'expenses', 'margins', 'khaata', 'products'];
+const TABS = ['stock', 'sale', 'log', 'monthly', 'expenses', 'margins', 'khaata', 'products', 'settings'];
 const SALES_TABS = ['stock', 'sale', 'log'];
 let role = null;
 const isAdmin = () => role === 'admin';
@@ -692,7 +763,7 @@ function setRole(r) {
   document.body.classList.toggle('salesman', r === 'salesman');
   $('#roleBadge').textContent = r === 'admin' ? 'Admin' : r === 'salesman' ? 'Salesman' : '';
 }
-function showApp(r) { setRole(r); $('#login').hidden = true; $('#app').hidden = false; route(); load(); }
+function showApp(r) { setRole(r); $('#login').hidden = true; $('#app').hidden = false; route(); load(); if (location.hash === '#settings' && r === 'admin') loadSettings(); }
 
 $('#loginForm').addEventListener('submit', e => {
   e.preventDefault(); $('#loginErr').textContent = '';
@@ -787,7 +858,7 @@ document.addEventListener('click', e => {
   else if (a === 'delsale' && confirmed(btn)) act(btn, async () => { await api('sales?id=' + id, {method: 'DELETE'}); toast('Sale deleted — units returned to stock'); await load(); });
   else if (a === 'editsale') openEdit(id);
   else if (a === 'delday' && confirmed(btn)) act(btn, async () => {
-    const ids = logFiltered().filter(s => isOpen(s.created_at)).map(s => s.id);
+    const ids = logFiltered().filter(s => isOpen(s.edit_until)).map(s => s.id);
     if (!ids.length) return toast('These sales are locked', true);
     const r = await api('sales?ids=' + ids.join(','), {method: 'DELETE'});
     toast(`${r.deleted} sale${r.deleted > 1 ? 's' : ''} deleted — units returned to stock`); await load();
@@ -892,7 +963,7 @@ function renderExpenses() {
     ? `<div class="empty"><b>No expenses in ${monthName(m)}</b>Add rent, wages or other spending above.</div>`
     : `<div class="scroll"><table class="stack"><thead><tr><th>Date</th><th>Expense</th><th>Note</th><th class="r">Amount</th><th></th></tr></thead><tbody>
       ${list.map(e => `<tr><td>${fmtD(e.spent_on)}</td><td>${esc(headName(e.head_id))}</td><td>${esc(e.note)}</td><td class="r money">${rs(e.amount)}</td>
-        <td class="r">${isOpen(e.created_at) ? `<button class="btn sm danger" data-act="delexp" data-id="${e.id}" title="${leftText(e.created_at)}">Delete</button>` : `<span class="lock" title="Recorded more than ${LOCK_H} hours ago">Locked</span>`}</td></tr>`).join('')}
+        <td class="r">${isOpen(e.edit_until) ? `<button class="btn sm danger" data-act="delexp" data-id="${e.id}" title="${leftText(e.edit_until)}">Delete</button>` : `<span class="lock" title="Edit time has ended">Locked</span>`}</td></tr>`).join('')}
       </tbody><tfoot><tr><td data-l="">Total</td><td></td><td></td><td class="r money" data-l="Amount">${rs(total)}</td><td></td></tr></tfoot></table></div>`;
 
   const used = new Set(S.expenses.map(e => e.head_id));
@@ -947,8 +1018,8 @@ const toLocalInput = iso => { const d = new Date(iso); return `${ymd(d)}T${pad(d
 function openEdit(id) {
   const s = S.sales.find(x => x.id === id); if (!s) return; edSale = s;
   $('#edSub').textContent = `${D.pmap.get(s.product_id)?.name || ''} · ${qn(s.qty)} units · ${s.parts.map(p => 'Batch #' + p.b).join(', ')}`;
-  if (!isOpen(s.created_at)) return toast(`This sale is older than ${LOCK_H} hours and is locked`, true);
-  $('#edSub').textContent += ` · can be changed for ${leftText(s.created_at)}`;
+  if (!isOpen(s.edit_until)) return toast('This sale is past its edit time and is locked', true);
+  $('#edSub').textContent += ` · can be changed for ${leftText(s.edit_until)}`;
   $('#eAmt').value = s.amount; $('#eAt').value = toLocalInput(s.sold_at);
   $('#edlg').showModal(); $('#eAmt').focus();
 }
@@ -960,6 +1031,67 @@ $('#edForm').addEventListener('submit', e => {
     $('#edlg').close(); toast('Sale updated'); await load();
   });
 });
+
+
+// ---------- SETTINGS (admin; password asked again, open 10 minutes) ----------
+let setState = null, setTick = null;
+function showSettings(st) {
+  setState = st;
+  const open = !!(st && st.verifiedUntil > Date.now());
+  $('#verifyForm').hidden = open; $('#setBody').hidden = !open;
+  clearInterval(setTick);
+  if (!open) { $('#setTimer').textContent = ''; return; }
+  const tick = () => {
+    const s = Math.floor((setState.verifiedUntil - Date.now()) / 1000);
+    if (s <= 0) { showSettings(null); toast('Settings locked again'); return; }
+    $('#setTimer').textContent = `Locks in ${Math.floor(s / 60)}:${pad(s % 60)}`;
+  };
+  tick(); setTick = setInterval(tick, 1000);
+  $('#admPill').textContent = st.adminSetInApp ? 'set in app' : 'from Vercel';
+  $('#salPill').textContent = st.salesmanEnabled ? 'on' : 'off';
+  $('#salPill').classList.toggle('on', st.salesmanEnabled);
+  $('#salOff').hidden = !st.salesmanEnabled;
+  if (document.activeElement !== $('#lockH')) $('#lockH').value = st.lockHours;
+  LOCK_H = st.lockHours;
+  $('#setLog').innerHTML = st.log.length
+    ? st.log.map(x => `<li><span>${esc(fmtT(x.at))}</span><span>${esc(x.what)}</span></li>`).join('')
+    : '<li><span></span><span>No changes yet.</span></li>';
+}
+async function loadSettings() {
+  try { showSettings(await api('settings')); }
+  catch (e) { showSettings(null); if (e.message !== 'VERIFY') toast(e.message, true); }
+}
+async function setAction(btn, body, done) {
+  await act(btn, async () => {
+    const st = await api('settings', {method: 'POST', body});
+    showSettings(st); if (done) toast(done);
+  });
+}
+$('#verifyForm').addEventListener('submit', e => {
+  e.preventDefault();
+  setAction($('#vBtn'), {action: 'verify', password: $('#vPw').value}).finally(() => { $('#vPw').value = ''; });
+});
+$('#setLock').addEventListener('click', () => act($('#setLock'), async () => { await api('settings', {method: 'POST', body: {action: 'lock'}}); showSettings(null); }));
+$('#admPwForm').addEventListener('submit', e => {
+  e.preventDefault();
+  if ($('#admPw1').value !== $('#admPw2').value) return toast('The two passwords are not the same', true);
+  setAction(e.submitter, {action: 'adminPassword', newPassword: $('#admPw1').value}, 'Admin password changed — other devices are signed out')
+    .finally(() => { $('#admPw1').value = ''; $('#admPw2').value = ''; });
+});
+$('#salPwForm').addEventListener('submit', e => {
+  e.preventDefault();
+  if ($('#salPw1').value !== $('#salPw2').value) return toast('The two passwords are not the same', true);
+  setAction(e.submitter, {action: 'salesmanPassword', newPassword: $('#salPw1').value}, 'Salesman password saved — salesman must sign in again')
+    .finally(() => { $('#salPw1').value = ''; $('#salPw2').value = ''; });
+});
+$('#salOff').addEventListener('click', e => { if (confirmed(e.currentTarget)) setAction(e.currentTarget, {action: 'salesmanOff'}, 'Salesman sign-in turned off'); });
+$('#lockForm').addEventListener('submit', e => {
+  e.preventDefault();
+  setAction(e.submitter, {action: 'lockHours', hours: +$('#lockH').value}, 'Edit time saved — applies to new entries').then(() => load());
+});
+document.querySelectorAll('#lockForm [data-h]').forEach(b => b.addEventListener('click', () => { $('#lockH').value = b.dataset.h; }));
+$('#signOutAll').addEventListener('click', e => { if (confirmed(e.currentTarget)) setAction(e.currentTarget, {action: 'signOutAll'}, 'All other devices are signed out'); });
+addEventListener('hashchange', () => { if (location.hash === '#settings' && isAdmin()) loadSettings(); });
 
 // ---------- log-a-sale dialog (sell from one specific batch) ----------
 let dlgBatch = null;

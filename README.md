@@ -30,15 +30,24 @@ The sign-in screen has one password box; the password decides who you are.
 | Log stock deliveries | ✓ | ✓ |
 | See Stock Yard, Record Sale, Sales Log | ✓ | ✓ |
 | See Monthly, Expenses, Margins, Khaata, Products | ✓ | — |
-| Delete a sale, or all sales of one day (within 24 h) | ✓ | — |
-| Edit a sale's amount or date (within 24 h) | ✓ | — |
-| Delete a delivery (within 24 h, before anything is sold from it) | ✓ | — |
+| Delete a sale, or all sales of one day (within the edit time) | ✓ | — |
+| Settings: passwords, edit time, sign out everyone | ✓ (password asked again) | — |
+| Edit a sale's amount or date (within the edit time) | ✓ | — |
+| Delete a delivery (within the edit time, before anything is sold from it) | ✓ | — |
 | Add / rename products, add expenses | ✓ | — |
 
-**24-hour lock:** sales, deliveries and expenses can be edited or deleted only
-within 24 hours of when they were recorded (not the date written on them).
+**Edit time (lock):** sales, deliveries and expenses can be edited or deleted only
+until their edit time ends (24 hours after recording unless changed in Settings).
 After that they are locked for everyone, admin included. Product and expense
-names can still be renamed. To change the window, edit `LOCK_HOURS` in `api/_lib.js`.
+names can still be renamed.
+
+**Settings tab (admin only):** asks for the admin password again and stays open
+10 minutes. From there the admin can change the admin password, change or turn
+off the salesman password, change the edit time (1–168 hours; applies to new
+entries only), sign out all devices, and see the settings history. Passwords set
+in the app are stored hashed in the database. **Forgot the admin password?**
+Change `ADMIN_PASSWORD` in Vercel and redeploy: the Vercel value always wins
+after it is changed.
 
 Deleting a sale returns its units to the batches they came from, so stock,
 margins, khaata and monthly totals stay correct. Editing a sale changes only
@@ -59,6 +68,7 @@ api/batches.js      add / delete batches (deliveries)
 api/sales.js        record sales (FIFO, in one transaction) / undo a sale
 api/expenses.js     add / delete expenses (rent, wages, …)
 api/expense-heads.js add / rename / delete expense names
+api/settings.js     admin settings (passwords, edit time, sign out everyone)
 dev-server.js       runs the same app on any computer with Node, without Vercel
 ```
 

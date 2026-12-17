@@ -1,4 +1,4 @@
-import { route, query, HttpError, intId, posNum, nonNeg, getQuery, needAdmin, LOCK_SQL, lockedMsg } from './_lib.js';
+import { route, query, HttpError, intId, posNum, nonNeg, getQuery, needAdmin, LOCK_SQL, lockedMsg, lockHours } from './_lib.js';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -14,8 +14,8 @@ export default route({
     const p = await query(`SELECT 1 FROM products WHERE id = $1`, [productId]);
     if (!p.rowCount) throw new HttpError(404, 'Product not found');
     const r = await query(
-      `INSERT INTO batches(product_id, total_cost, qty, delivered_on) VALUES ($1,$2,$3,$4) RETURNING id`,
-      [productId, cost, qty, date]);
+      `INSERT INTO batches(product_id, total_cost, qty, delivered_on, edit_until) VALUES ($1,$2,$3,$4, now() + make_interval(hours => $5)) RETURNING id`,
+      [productId, cost, qty, date, await lockHours()]);
     return { id: r.rows[0].id };
   },
 

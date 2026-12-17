@@ -1,4 +1,4 @@
-import { route, query, tx, HttpError, intId, posNum, nonNeg, getQuery, needAdmin, LOCK_SQL, lockedMsg } from './_lib.js';
+import { route, query, tx, HttpError, intId, posNum, nonNeg, getQuery, needAdmin, LOCK_SQL, lockedMsg, lockHours } from './_lib.js';
 
 // Record one or more sales in a single transaction.
 // body: { soldAt?: ISO string, items: [{ productId, qty, amount, batchId? }] }
@@ -24,6 +24,7 @@ export default route({
       batchId: it.batchId ? intId(it.batchId, 'batch') : null,
     }));
 
+    const hours = await lockHours();
     const ids = await tx(async (c) => {
       // Lock every product in this sale (in id order, so two sales never wait on
       // each other in a circle). A second sale of the same product waits here until
@@ -49,8 +50,8 @@ export default route({
         }
 
         const s = await c.query(
-          `INSERT INTO sales(product_id, qty, amount, sold_at) VALUES ($1,$2,$3,$4) RETURNING id`,
-          [row.productId, row.qty, row.amount, soldAt]);
+          `INSERT INTO sales(product_id, qty, amount, sold_at, edit_until) VALUES ($1,$2,$3,$4, now() + make_interval(hours => $5)) RETURNING id`,
+          [row.productId, row.qty, row.amount, soldAt, hours]);
         const saleId = s.rows[0].id;
 
         let left = row.qty;
@@ -104,7 +105,7 @@ export default route({
       if (!found.rowCount) throw new HttpError(404, 'Sale not found');
       const locked = found.rows.filter(r => !r.open).length;
       if (locked) throw new HttpError(409, locked === 1 && ids.length === 1 ? lockedMsg('sale')
-        : `${locked} of these sales ${locked === 1 ? 'was' : 'were'} recorded more than 24 hours ago and ${locked === 1 ? 'is' : 'are'} locked. Nothing was deleted.`);
+        : `${locked} of these sales ${locked === 1 ? 'is' : 'are'} past the edit time and locked. Nothing was deleted.`);
       const r = await c.query(`DELETE FROM sales WHERE id = ANY($1::int[])`, [ids]);
       return { ok: true, deleted: r.rowCount };
     });

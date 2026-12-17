@@ -71,6 +71,30 @@ CREATE INDEX IF NOT EXISTS expenses_spent_on_idx ON expenses(spent_on);
 CREATE UNIQUE INDEX IF NOT EXISTS products_name_lower_idx ON products (lower(name));
 CREATE INDEX IF NOT EXISTS batches_product_idx ON batches(product_id);
 CREATE INDEX IF NOT EXISTS sales_sold_at_idx ON sales(sold_at DESC);
+
+-- settings changed from the app (passwords are stored hashed, never as text)
+CREATE TABLE IF NOT EXISTS settings (
+  key         TEXT PRIMARY KEY,
+  value       JSONB NOT NULL,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS settings_log (
+  id    SERIAL PRIMARY KEY,
+  at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  what  TEXT NOT NULL
+);
+
+-- each record keeps its own edit deadline, so changing the edit window later
+-- only affects records made after the change
+ALTER TABLE sales    ADD COLUMN IF NOT EXISTS edit_until TIMESTAMPTZ;
+ALTER TABLE batches  ADD COLUMN IF NOT EXISTS edit_until TIMESTAMPTZ;
+ALTER TABLE expenses ADD COLUMN IF NOT EXISTS edit_until TIMESTAMPTZ;
+UPDATE sales    SET edit_until = created_at + interval '24 hours' WHERE edit_until IS NULL;
+UPDATE batches  SET edit_until = created_at + interval '24 hours' WHERE edit_until IS NULL;
+UPDATE expenses SET edit_until = created_at + interval '24 hours' WHERE edit_until IS NULL;
+ALTER TABLE sales    ALTER COLUMN edit_until SET DEFAULT now() + interval '24 hours';
+ALTER TABLE batches  ALTER COLUMN edit_until SET DEFAULT now() + interval '24 hours';
+ALTER TABLE expenses ALTER COLUMN edit_until SET DEFAULT now() + interval '24 hours';
 `;
 
 let schemaReady;
@@ -132,7 +156,7 @@ export async function readBody(req) {
 export function route(handlers, { auth = true, admin = false } = {}) {
   return async (req, res) => {
     try {
-      req.role = getRole(req);
+      req.role = await getRole(req);
       if (auth && !req.role) return send(res, 401, { error: 'Not signed in' });
       if (admin && req.role !== 'admin') return send(res, 403, { error: 'Only the admin can do this' });
       const h = handlers[req.method];
@@ -149,21 +173,107 @@ export function route(handlers, { auth = true, admin = false } = {}) {
   };
 }
 
-// ---------- auth (signed cookie, no database needed) ----------
-// Two roles:
-//   admin    — ADMIN_PASSWORD. Everything, including deleting and editing.
-//   salesman — SALESMAN_PASSWORD (optional). Records sales and deliveries only.
-const COOKIE = 'yl_session';
-const DAYS = 30;
+// ---------- settings (stored in the database) ----------
+let cache = null, cacheAt = 0;
+export async function getSettings(fresh = false) {
+  if (!fresh && cache && Date.now() - cacheAt < 5000) return cache;
+  // a random signing secret is created once and kept in the database
+  await query(`INSERT INTO settings(key, value) VALUES ('secret', to_jsonb($1::text)) ON CONFLICT (key) DO NOTHING`,
+    [crypto.randomBytes(32).toString('base64url')]);
+  const r = await query(`SELECT key, value FROM settings`);
+  cache = Object.fromEntries(r.rows.map(x => [x.key, x.value])); cacheAt = Date.now();
+  return cache;
+}
+export async function setSetting(key, value, logText) {
+  await query(`INSERT INTO settings(key, value, updated_at) VALUES ($1, $2::jsonb, now())
+               ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [key, JSON.stringify(value)]);
+  if (logText) await query(`INSERT INTO settings_log(what) VALUES ($1)`, [logText]);
+  cache = null;
+}
+
+// ---------- edit window (lock) ----------
+// Sales, deliveries and expenses can be changed only until their own edit_until time,
+// set when they are recorded = now + the edit window (hours) in force at that moment.
+export const DEFAULT_LOCK_HOURS = 24, MIN_LOCK_HOURS = 1, MAX_LOCK_HOURS = 168;
+export async function lockHours() {
+  const v = Number((await getSettings()).lock_hours);
+  return Number.isInteger(v) && v >= MIN_LOCK_HOURS && v <= MAX_LOCK_HOURS ? v : DEFAULT_LOCK_HOURS;
+}
+export const LOCK_SQL = `edit_until > now()`;
+export const lockedMsg = what => `This ${what}'s edit time has ended, so it is locked and can't be changed or deleted.`;
+
+// ---------- passwords ----------
+// ADMIN_PASSWORD / SALESMAN_PASSWORD in Vercel are the starting passwords.
+// The admin can change them in the app (stored hashed in the database).
+// Changing a password in Vercel later always wins: that is the "forgot password" reset.
+const fp = v => crypto.createHash('sha256').update('env:' + (v || '')).digest('base64url');
+function hashPw(pw) {
+  const salt = crypto.randomBytes(16).toString('base64url');
+  return { salt, hash: crypto.scryptSync(String(pw), salt, 32).toString('base64url') };
+}
+function checkHash(pw, rec) {
+  if (!rec || !rec.salt || !rec.hash) return false;
+  const a = crypto.scryptSync(String(pw || ''), rec.salt, 32), b = Buffer.from(rec.hash, 'base64url');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+function same(given, real) {
+  const a = crypto.createHash('sha256').update(String(given || '')).digest();
+  const b = crypto.createHash('sha256').update(String(real)).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+// The record set in the app, if it is still current (Vercel value not changed since).
+function appRec(s, role) {
+  const rec = s[role + '_pw'];
+  const env = role === 'admin' ? process.env.ADMIN_PASSWORD : process.env.SALESMAN_PASSWORD;
+  return rec && rec.envFp === fp(env) ? rec : null;
+}
+export function passwordInfo(s) {
+  const a = appRec(s, 'admin'), m = appRec(s, 'salesman');
+  return {
+    adminSetInApp: !!a,
+    salesmanEnabled: m ? !m.off : !!process.env.SALESMAN_PASSWORD,
+    salesmanSetInApp: !!(m && !m.off),
+  };
+}
+async function isPassword(role, given) {
+  const s = await getSettings(), rec = appRec(s, role);
+  if (rec) return !rec.off && checkHash(given, rec);
+  const env = role === 'admin' ? process.env.ADMIN_PASSWORD : process.env.SALESMAN_PASSWORD;
+  if (!env) { if (role === 'admin') throw new HttpError(500, 'ADMIN_PASSWORD is not set'); return false; }
+  if (role === 'salesman' && env === process.env.ADMIN_PASSWORD) return false;
+  return same(given, env);
+}
+export const isAdminPassword = pw => isPassword('admin', pw);
+// Which role does this password belong to? null if neither.
+export async function roleForPassword(given) {
+  if (await isPassword('admin', given)) return 'admin';
+  if (await isPassword('salesman', given)) return 'salesman';
+  return null;
+}
+export async function setPassword(role, newPw, logText) {
+  const env = role === 'admin' ? process.env.ADMIN_PASSWORD : process.env.SALESMAN_PASSWORD;
+  await setSetting(role + '_pw', { ...hashPw(newPw), envFp: fp(env) }, logText);
+}
+export async function turnOffSalesman(logText) {
+  await setSetting('salesman_pw', { off: true, envFp: fp(process.env.SALESMAN_PASSWORD) }, logText);
+}
+
+// ---------- sessions (signed cookies) ----------
+// yl_session = role.version.expiry.signature (30 days)
+// yl_verify  = admin re-check for Settings: version.expiry.signature (10 minutes)
+// Bumping the version signs everyone out.
+const COOKIE = 'yl_session', VERIFY = 'yl_verify';
+const DAYS = 30, VERIFY_MIN = 10;
 const ROLES = ['admin', 'salesman'];
 
-function secret() {
-  if (!process.env.ADMIN_PASSWORD) throw new HttpError(500, 'ADMIN_PASSWORD is not set');
-  // Changing any password (or SESSION_SECRET) signs everyone out.
-  const s = [process.env.SESSION_SECRET || '', process.env.ADMIN_PASSWORD, process.env.SALESMAN_PASSWORD || ''].join('\u0000');
-  return crypto.createHash('sha256').update('yard-ledger:' + s).digest();
+async function key() {
+  const s = await getSettings();
+  // changing a password in Vercel also changes the key → everyone signed out
+  return crypto.createHash('sha256').update(['yard-ledger', s.secret, process.env.SESSION_SECRET || '', fp(process.env.ADMIN_PASSWORD), fp(process.env.SALESMAN_PASSWORD)].join('|')).digest();
 }
-function sign(v) { return crypto.createHmac('sha256', secret()).update(v).digest('base64url'); }
+async function sign(v) { return crypto.createHmac('sha256', await key()).update(v).digest('base64url'); }
+async function version() { return Number((await getSettings()).session_version) || 1; }
+export async function signOutEveryone(logText) { await setSetting('session_version', (await version()) + 1, logText); }
 
 function cookies(req) {
   const out = {};
@@ -173,20 +283,35 @@ function cookies(req) {
   }
   return out;
 }
+async function goodSig(value, sig) {
+  try { const a = Buffer.from(sig), b = Buffer.from(await sign(value)); return a.length === b.length && crypto.timingSafeEqual(a, b); }
+  catch { return false; }
+}
 
 // Returns 'admin', 'salesman' or null.
-export function getRole(req) {
+export async function getRole(req) {
   const c = cookies(req)[COOKIE];
   if (!c) return null;
-  const [role, exp, sig] = c.split('.');
-  if (!ROLES.includes(role) || !exp || !sig || Number(exp) < Date.now()) return null;
-  if (role === 'salesman' && !process.env.SALESMAN_PASSWORD) return null;
-  try {
-    const a = Buffer.from(sig), b = Buffer.from(sign(role + '.' + exp));
-    return a.length === b.length && crypto.timingSafeEqual(a, b) ? role : null;
-  } catch { return null; }
+  const [role, ver, exp, sig] = c.split('.');
+  if (!ROLES.includes(role) || !ver || !exp || !sig || Number(exp) < Date.now()) return null;
+  if (Number(ver) !== await version()) return null;
+  if (role === 'salesman' && !passwordInfo(await getSettings()).salesmanEnabled) return null;
+  return await goodSig(`${role}.${ver}.${exp}`, sig) ? role : null;
 }
-export const isAuthed = req => !!getRole(req);
+export const isAuthed = async req => !!(await getRole(req));
+
+// Has the admin re-entered the password in the last 10 minutes?
+export async function verifiedUntil(req) {
+  if (req.role !== 'admin') return 0;
+  const c = cookies(req)[VERIFY]; if (!c) return 0;
+  const [ver, exp, sig] = c.split('.');
+  if (!ver || !exp || !sig || Number(exp) < Date.now() || Number(ver) !== await version()) return 0;
+  return await goodSig(`verify.${ver}.${exp}`, sig) ? Number(exp) : 0;
+}
+export async function needVerified(req) {
+  needAdmin(req);
+  if (!(await verifiedUntil(req))) throw new HttpError(403, 'VERIFY');
+}
 
 export function needAdmin(req) {
   if (req.role !== 'admin') throw new HttpError(403, 'Only the admin can do this');
@@ -194,38 +319,26 @@ export function needAdmin(req) {
 
 function cookieAttrs(req) {
   const secure = (req.headers['x-forwarded-proto'] || '').includes('https') || process.env.VERCEL ? '; Secure' : '';
-  return `; Path=/; HttpOnly; SameSite=Lax${secure}`;
+  return `; Path=/; HttpOnly; SameSite=Strict${secure}`;
 }
-
-export function setSession(req, res, role) {
-  const exp = String(Date.now() + DAYS * 864e5);
-  res.setHeader('Set-Cookie', `${COOKIE}=${role}.${exp}.${sign(role + '.' + exp)}; Max-Age=${DAYS * 86400}${cookieAttrs(req)}`);
+function addCookie(res, c) {
+  const prev = res.getHeader('Set-Cookie');
+  res.setHeader('Set-Cookie', [...(Array.isArray(prev) ? prev : prev ? [prev] : []), c]);
 }
+export async function setSession(req, res, role) {
+  const ver = await version(), exp = String(Date.now() + DAYS * 864e5);
+  addCookie(res, `${COOKIE}=${role}.${ver}.${exp}.${await sign(`${role}.${ver}.${exp}`)}; Max-Age=${DAYS * 86400}${cookieAttrs(req)}`);
+}
+export async function setVerified(req, res) {
+  const ver = await version(), exp = String(Date.now() + VERIFY_MIN * 60000);
+  addCookie(res, `${VERIFY}=${ver}.${exp}.${await sign(`verify.${ver}.${exp}`)}; Max-Age=${VERIFY_MIN * 60}${cookieAttrs(req)}`);
+  return Number(exp);
+}
+export function clearVerified(req, res) { addCookie(res, `${VERIFY}=; Max-Age=0${cookieAttrs(req)}`); }
 export function clearSession(req, res) {
-  res.setHeader('Set-Cookie', `${COOKIE}=; Max-Age=0${cookieAttrs(req)}`);
+  addCookie(res, `${COOKIE}=; Max-Age=0${cookieAttrs(req)}`);
+  addCookie(res, `${VERIFY}=; Max-Age=0${cookieAttrs(req)}`);
 }
-
-function same(given, real) {
-  const a = crypto.createHash('sha256').update(String(given || '')).digest();
-  const b = crypto.createHash('sha256').update(String(real)).digest();
-  return crypto.timingSafeEqual(a, b);
-}
-
-// Which role does this password belong to? null if neither.
-export function roleForPassword(given) {
-  const admin = process.env.ADMIN_PASSWORD, sales = process.env.SALESMAN_PASSWORD;
-  if (!admin) throw new HttpError(500, 'ADMIN_PASSWORD is not set');
-  if (same(given, admin)) return 'admin';
-  if (sales && sales !== admin && same(given, sales)) return 'salesman';
-  return null;
-}
-
-// ---------- 24-hour lock ----------
-// Records (sales, deliveries, expenses) can be changed or deleted only within
-// this many hours of when they were recorded. After that they are locked for everyone.
-export const LOCK_HOURS = 24;
-export const LOCK_SQL = `created_at > now() - interval '${LOCK_HOURS} hours'`;
-export const lockedMsg = what => `This ${what} was recorded more than ${LOCK_HOURS} hours ago, so it is locked and can't be changed or deleted.`;
 
 // ---------- validation ----------
 export function posNum(v, label) {
