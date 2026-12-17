@@ -1,0 +1,931 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Yard Ledger — Batch &amp; Costing Tracker</title>
+<meta name="theme-color" content="#1b2a41">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231b2a41'/%3E%3Crect x='6' y='18' width='9' height='6' fill='%23f2b92b'/%3E%3Crect x='17' y='18' width='9' height='6' fill='%23f2b92b'/%3E%3Crect x='11' y='10' width='10' height='6' fill='%23f2b92b'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#ebe7df;--paper:#f5f3ee;--ink:#1d222b;--muted:#6b6862;--line:#d8d3c8;
+  --navy:#1b2a41;--navy-2:#263a5a;--btn:#1b2a41;--yellow:#f2b92b;--red:#b23a2b;--green:#1f6b3a;--field:#fff;
+  --head:'Oswald',Impact,sans-serif;--mono:'IBM Plex Mono',ui-monospace,monospace;--sans:'IBM Plex Sans',system-ui,sans-serif;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#15181d;--paper:#1f232a;--ink:#ebe7df;--muted:#a19d95;--line:#343943;
+  --navy:#0f1724;--navy-2:#4a669a;--btn:#3a5583;--red:#ec7a68;--green:#6fcb8d;--field:#171a20;
+}}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html{scroll-padding-top:80px}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--sans);overflow-x:clip;
+  background-image:radial-gradient(color-mix(in srgb,var(--ink) 9%,transparent) 1px,transparent 1.2px);background-size:14px 14px;min-height:100vh}
+h1,h2,h3{font-family:var(--head);font-weight:600;text-transform:uppercase;letter-spacing:.01em;margin:0;line-height:1.1}
+button,input,select{font:inherit;color:inherit}
+.lbl{display:block;font:500 11px/1.3 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-bottom:6px}
+.hint{font:11px/1.6 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:10px 0 0}
+input,select{width:100%;height:44px;padding:0 12px;border:1.5px solid var(--line);background:var(--field);border-radius:2px;font-size:16px}
+input:focus,select:focus{outline:2px solid var(--yellow);outline-offset:0;border-color:var(--yellow)}
+.btn{height:44px;padding:0 18px;border:0;border-radius:2px;background:var(--btn);color:#fff;font:600 13px var(--head);letter-spacing:.06em;text-transform:uppercase;cursor:pointer;white-space:nowrap}
+.btn:hover{background:var(--navy-2)}
+.btn.y{background:var(--yellow);color:#1d222b}.btn.y:hover{filter:brightness(1.05)}
+.btn.sm{height:32px;padding:0 12px;font-size:11.5px}
+.btn.ghost{background:transparent;color:var(--ink);border:1.5px solid var(--line)}.btn.ghost:hover{border-color:var(--ink)}
+.btn.danger{background:transparent;color:var(--red);border:1.5px solid color-mix(in srgb,var(--red) 40%,transparent)}
+.btn.danger.armed{background:var(--red);color:#fff}
+.btn:disabled{opacity:.5;cursor:wait}
+:focus-visible{outline:2px solid var(--yellow);outline-offset:2px}
+.panel{background:var(--paper);border:1px solid var(--line);border-left:5px solid var(--navy);padding:22px 22px 20px;margin-bottom:22px;box-shadow:0 1px 0 rgba(0,0,0,.03)}
+.panel.y{border-left-color:var(--yellow)}
+.panel h2{font-size:17px;margin-bottom:16px}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));align-items:end}
+.scroll{overflow-x:auto}
+.money{font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+.pos{color:var(--green)}.neg{color:var(--red)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#login{min-height:100vh;display:grid;place-items:center;padding:20px}
+#login form{position:relative;width:min(100%,380px);background:var(--paper);border-top:5px solid var(--navy);padding:34px 26px 28px;box-shadow:0 18px 40px rgba(0,0,0,.12);overflow:hidden}
+#login .tape{position:absolute;top:24px;right:-38px;transform:rotate(38deg);background:var(--red);color:#fff;font:500 10px var(--mono);letter-spacing:.18em;padding:5px 44px;text-transform:uppercase}
+#login h1{font-size:30px;margin:6px 0 10px}
+#login p{color:var(--muted);margin:0 0 20px}
+#login .btn{width:100%;margin-top:10px}
+#loginErr{color:var(--red);font-size:14px;min-height:20px;margin:10px 0 0}
+</style>
+<section id="login" hidden>
+  <form id="loginForm" autocomplete="on">
+    <div class="tape">Site access only</div>
+    <span class="lbl">Yard Ledger</span>
+    <h1>Site sign-in</h1>
+    <p>Enter the yard admin password to open the ledger.</p>
+    <label class="lbl" for="pw">Admin password</label>
+    <input id="pw" type="password" autocomplete="current-password" required>
+    <button class="btn y" id="loginBtn">Unlock ledger</button>
+    <p id="loginErr" role="alert"></p>
+  </form>
+</section>
+
+<style>
+header.top{background:var(--navy);color:#fff;border-bottom:5px solid var(--yellow);position:sticky;top:0;z-index:20}
+header.top .in{max-width:1240px;margin:auto;padding:14px 20px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header.top h1{font-size:24px}
+header.top small{font:11px var(--mono);letter-spacing:.14em;text-transform:uppercase;opacity:.7}
+header.top .sp{flex:1}
+header.top .btn{background:transparent;border:1.5px solid rgba(255,255,255,.6);height:38px}
+@media(max-width:600px){header.top .in{flex-wrap:nowrap}header.top small{display:none}header.top h1{font-size:20px}header.top .in{padding:12px 16px}}
+@media(max-width:430px){#sync{display:none}}
+#sync{font:11px var(--mono);letter-spacing:.08em;text-transform:uppercase;opacity:.75}
+main{max-width:1240px;margin:auto;padding:22px 20px 60px}
+nav.tabs{display:flex;gap:4px;border-bottom:2px solid var(--line);margin-bottom:24px;overflow-x:auto;scrollbar-width:none}
+nav.tabs a{flex:none;padding:12px 14px 10px;font:500 14px var(--head);letter-spacing:.05em;text-transform:uppercase;color:var(--muted);text-decoration:none;border-bottom:4px solid transparent;margin-bottom:-2px}
+nav.tabs a:hover{color:var(--ink)}
+nav.tabs a[aria-current]{color:var(--ink);border-bottom-color:var(--yellow)}
+.view[hidden]{display:none}
+.sechead{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:6px 0 14px}
+.sechead h2{font-size:22px}
+.sechead .sp{flex:1}
+.count{font:12px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+</style>
+<div id="app" hidden>
+<header class="top"><div class="in">
+  <h1>Yard Ledger</h1><small>Batch &amp; costing tracker</small>
+  <span class="sp"></span><span id="sync"></span>
+  <button class="btn sm" id="logout">Sign out</button>
+</div></header>
+
+<main>
+<nav class="tabs" id="tabs">
+  <a href="#stock">Stock Yard</a><a href="#sale">Record Sale</a><a href="#log">Sales Log</a><a href="#monthly">Monthly</a><a href="#expenses">Expenses</a>
+  <a href="#margins">Margins</a><a href="#khaata">Khaata</a><a href="#products">Products</a>
+</nav>
+
+<!-- ================= STOCK YARD ================= -->
+<style>
+.cards{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));margin-bottom:30px}
+.card{background:var(--paper);border:1px solid var(--line);padding:16px 16px 14px;display:flex;flex-direction:column;position:relative}
+.card header{display:flex;gap:10px;align-items:flex-start;justify-content:space-between;padding-bottom:10px;border-bottom:1px dashed var(--line);margin-bottom:10px}
+.card h3{font-size:16px}
+.card small{color:var(--muted);font-size:13px}
+.stamp{flex:none;font:500 10px var(--mono);letter-spacing:.14em;text-transform:uppercase;border:1.5px solid currentColor;padding:2px 7px;transform:rotate(-3deg);color:var(--muted)}
+.card.done .stamp{color:var(--red)}
+.card dl{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;margin:0 0 12px;font-size:14px}
+.card dt{color:var(--muted)}
+.card dd{margin:0;text-align:right;font-family:var(--mono);font-weight:500}
+.meter{height:6px;background:var(--line);margin:0 0 14px}
+.meter i{display:block;height:100%;background:var(--yellow)}
+.card.done .meter i{background:var(--muted)}
+.card footer{margin-top:auto;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.card .depl{font:500 11px var(--mono);letter-spacing:.14em;color:var(--muted)}
+.card .pl{margin-left:auto;font:500 13px var(--mono)}
+.empty{background:var(--paper);border:1px dashed var(--line);padding:30px 20px;text-align:center;color:var(--muted);margin-bottom:30px}
+.empty b{display:block;font:500 11px var(--mono);letter-spacing:.14em;text-transform:uppercase;margin-bottom:4px}
+.monthrow{display:flex;gap:10px;align-items:end;flex-wrap:wrap}
+.monthrow>div{width:min(100%,220px)}
+.more{display:block;margin:-14px auto 30px}
+</style>
+<section class="view" id="v-stock">
+  <form class="panel" id="intake">
+    <h2>New delivery intake</h2>
+    <div class="grid">
+      <div><label class="lbl" for="inProd">Product</label><select id="inProd" class="prodsel" data-ph="Select a product…" required></select></div>
+      <div><label class="lbl" for="inCost">Total batch cost (Rs.)</label><input id="inCost" type="number" inputmode="decimal" step="any" min="0" placeholder="e.g. 45000" required></div>
+      <div><label class="lbl" for="inQty">Quantity bought</label><input id="inQty" type="number" inputmode="decimal" step="any" min="0" required></div>
+      <div><label class="lbl" for="inDate">Delivery date</label><input id="inDate" type="date"></div>
+    </div>
+    <p class="hint">Leave delivery date blank to use today. <span id="inAvg"></span></p>
+    <button class="btn" style="margin-top:14px">Log delivery</button>
+  </form>
+
+  <div class="panel y monthrow">
+    <div><label class="lbl" for="month">View month</label><input id="month" type="month"></div>
+    <button class="btn ghost sm" id="monthClear" type="button" style="height:44px">Show all</button>
+  </div>
+
+  <div class="sechead"><h2>Active batches</h2><span class="sp"></span><span class="count" id="activeCount"></span></div>
+  <div id="active"></div>
+  <div class="sechead"><h2>Sold-out batches</h2><span class="sp"></span><span class="count" id="closedCount"></span></div>
+  <div id="closed"></div>
+</section>
+
+<!-- ================= RECORD SALE ================= -->
+<style>
+.srow{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) 44px;gap:12px;align-items:end;padding:12px 0;border-bottom:1px dashed var(--line)}
+.srow .x{width:44px;padding:0;background:transparent;color:var(--muted);border:1.5px solid var(--line)}
+.srow .x:hover{color:var(--red);border-color:var(--red);background:transparent}
+.srow .info{grid-column:1/-1;font:12px var(--mono);color:var(--muted);margin-top:-4px}
+.srow .info.bad{color:var(--red)}
+.srow .lbl{display:none}
+.srow:first-of-type .lbl{display:block}
+@media(max-width:640px){.srow{grid-template-columns:1fr 1fr 44px}.srow>div:first-child{grid-column:1/-1}.srow .lbl{display:block}}
+.saleacts{display:flex;gap:12px;flex-wrap:wrap;margin-top:16px}
+.saletotal{margin-left:auto;align-self:center;font:500 15px var(--mono)}
+</style>
+<section class="view" id="v-sale" hidden>
+  <form class="panel" id="saleForm">
+    <h2>Record sale — multiple products</h2>
+    <div style="max-width:300px">
+      <label class="lbl" for="saleAt">Sale date &amp; time (applies to all rows below)</label>
+      <input id="saleAt" type="datetime-local">
+    </div>
+    <p class="hint" style="margin-bottom:10px">Leave blank to use right now.</p>
+    <div id="rows"></div>
+    <div class="saleacts">
+      <button class="btn" type="button" id="addRow">+ Add product</button>
+      <button class="btn y" id="saleBtn">Record sale(s)</button>
+      <span class="saletotal" id="saleTotal"></span>
+    </div>
+    <p class="hint">Each row draws from the oldest active batch first, spilling into the next one if needed (FIFO). To force a sale from a specific batch, use "Log a sale" on that batch's card in the Stock Yard instead.</p>
+  </form>
+</section>
+
+<!-- ================= SALES LOG ================= -->
+<style>
+table{width:100%;border-collapse:collapse;background:var(--paper);border:1px solid var(--line);font-size:14px}
+th{background:var(--navy);color:#fff;font:500 11px var(--mono);letter-spacing:.12em;text-transform:uppercase;text-align:left;padding:11px 12px;white-space:nowrap}
+td{padding:10px 12px;border-top:1px solid var(--line);vertical-align:middle}
+tbody tr:nth-child(even) td{background:color-mix(in srgb,var(--ink) 2.5%,transparent)}
+td.r,th.r{text-align:right}
+tfoot td{font-weight:600;border-top:2px solid var(--ink)}
+.pager{display:flex;gap:10px;align-items:center;justify-content:center;margin-top:14px;flex-wrap:wrap}
+.tablewrap{margin-bottom:12px}
+@media(max-width:640px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding:8px 0;border-top:1px solid var(--line)}.stack td{border:0;padding:3px 12px 3px 9.5em;text-align:left!important;position:relative}.stack td::before{content:attr(data-l);position:absolute;left:12px;width:8.5em;font:11px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding-top:2px}.stack td:empty{display:none}.stack tfoot tr{border-top:2px solid var(--ink)}}
+</style>
+<section class="view" id="v-log" hidden>
+  <div class="sechead"><h2>Sales log</h2><span class="sp"></span><button class="btn" id="logCsv">Export CSV</button></div>
+  <div class="panel y grid">
+    <div><label class="lbl" for="fDate">Date</label><input id="fDate" type="date"></div>
+    <div><label class="lbl" for="fProd">Product</label><select id="fProd" class="prodsel" data-ph="All products"></select></div>
+    <div><label class="lbl" for="fBatch">Batch</label><select id="fBatch" disabled><option value="">Select a product first</option></select></div>
+  </div>
+  <div id="logBody"></div>
+</section>
+
+<!-- ================= MONTHLY ================= -->
+<style>
+.mnav{display:flex;gap:8px;align-items:end;flex-wrap:wrap}
+.mnav>div{width:min(100%,220px)}
+.mnav .btn{height:44px}
+tr.zero td{color:var(--muted)}
+@media(max-width:640px){.stack tr.zero td:not(:first-child){display:none}.stack tr.zero td:first-child::after{content:' · nothing recorded';font-size:12px}}
+tr.today td{box-shadow:inset 0 0 0 9999px color-mix(in srgb,var(--yellow) 14%,transparent)}
+.result{background:var(--paper);border:1px solid var(--line);border-top:5px solid var(--yellow);padding:22px;margin:22px 0}
+.result h2{font-size:20px;margin-bottom:14px}
+.sum{display:grid;grid-template-columns:auto 1fr;gap:6px 0;max-width:560px;font-size:16px}
+.sum dt{color:var(--muted)}
+.sum dd{margin:0;padding-left:18px;text-align:right;font-family:var(--mono);font-weight:500}
+.sum .sub{font-size:14px;padding-left:18px}
+.sum .eq{border-top:2px solid var(--ink);padding-top:10px;margin-top:6px;font-size:22px;font-weight:600}
+.sum .eq dt{color:var(--ink);font-family:var(--head);text-transform:uppercase;font-size:18px;align-self:center}
+.verdict{margin:12px 0 0;font-size:14px;color:var(--muted)}
+.bytype{margin-top:20px}
+.bytype h3{font-size:14px;margin-bottom:8px}
+.bt{display:grid;grid-template-columns:minmax(0,10em) minmax(0,1fr) auto;gap:10px;align-items:center;font-size:14px;padding:4px 0}
+.bt i{display:block;height:10px;background:var(--navy-2)}
+.bt.stock i{background:var(--yellow)}
+.bt b{font:500 13px var(--mono);text-align:right}
+</style>
+<section class="view" id="v-monthly" hidden>
+  <div class="sechead"><h2>Monthly result</h2><span class="sp"></span><button class="btn" id="monCsv">Export CSV</button></div>
+  <div class="panel y mnav">
+    <button class="btn ghost" type="button" id="monPrev" aria-label="Previous month">‹ Prev</button>
+    <div><label class="lbl" for="monMonth">Month</label><input id="monMonth" type="month"></div>
+    <button class="btn ghost" type="button" id="monNext" aria-label="Next month">Next ›</button>
+    <button class="btn ghost" type="button" id="monNow">This month</button>
+  </div>
+  <div id="monBody"></div>
+</section>
+
+<!-- ================= EXPENSES ================= -->
+<section class="view" id="v-expenses" hidden>
+  <form class="panel" id="expForm">
+    <h2>Add expense</h2>
+    <div class="grid">
+      <div><label class="lbl" for="exHead">Expense name</label><select id="exHead" class="headsel" data-ph="Select…" required></select></div>
+      <div><label class="lbl" for="exAmt">Amount (Rs.)</label><input id="exAmt" type="number" inputmode="decimal" step="any" min="0" required></div>
+      <div><label class="lbl" for="exDate">Date</label><input id="exDate" type="date"></div>
+      <div><label class="lbl" for="exNote">Note (optional)</label><input id="exNote" maxlength="120" placeholder="e.g. December rent"></div>
+    </div>
+    <p class="hint">Leave date blank to use today. Stock deliveries are counted automatically — only add other spending here.</p>
+    <button class="btn" style="margin-top:14px">Add expense</button>
+  </form>
+
+  <div class="sechead"><h2>Expenses</h2><span class="sp"></span><span class="count" id="exCount"></span></div>
+  <div class="panel y mnav"><div><label class="lbl" for="exMonth">Month</label><input id="exMonth" type="month"></div></div>
+  <div id="exBody"></div>
+
+  <form class="panel" id="headForm" style="margin-top:30px">
+    <h2>Expense names</h2>
+    <label class="lbl" for="newHead">New expense name</label>
+    <div class="ren"><input id="newHead" maxlength="60" placeholder="e.g. Rent, Wages, Transport, Electricity" required style="height:44px"><button class="btn">Add name</button></div>
+  </form>
+  <div id="headBody"></div>
+  <p class="hint">Names with expenses recorded can be renamed but not deleted, to keep history intact.</p>
+</section>
+
+<!-- ================= MARGINS ================= -->
+<style>
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin-bottom:20px}
+.stat{background:var(--paper);border:1px solid var(--line);border-top:4px solid var(--navy);padding:14px 16px}
+.stat:last-child{border-top-color:var(--yellow)}
+.stat b{display:block;font:600 24px var(--head);letter-spacing:.01em;margin-top:2px}
+</style>
+<section class="view" id="v-margins" hidden>
+  <div class="sechead"><h2>Closed batch margins</h2><span class="sp"></span><button class="btn" id="marCsv">Export CSV</button></div>
+  <div class="stats" id="marStats"></div>
+  <div id="marBody"></div>
+</section>
+
+<!-- ================= KHAATA ================= -->
+<section class="view" id="v-khaata" hidden>
+  <div class="sechead"><h2>Hisab kitab khaata</h2></div>
+  <div class="panel y"><label class="lbl" for="kProd">Product</label><select id="kProd" class="prodsel" data-ph="Select a product…"></select></div>
+  <div id="kBody"></div>
+  <p class="hint">"Qty in shop" is a running unit count. "Held in stock (Rs.)" tracks cost basis, not sale price — a purchase adds its total cost, a sale subtracts only the cost of the units that left, regardless of what they sold for.</p>
+</section>
+
+<!-- ================= PRODUCTS ================= -->
+<style>
+.ren{display:flex;gap:8px}.ren input{height:36px}
+.acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+</style>
+<section class="view" id="v-products" hidden>
+  <form class="panel" id="prodForm">
+    <h2>Add product</h2>
+    <label class="lbl" for="newProd">Product name</label>
+    <input id="newProd" placeholder="e.g. Cement, Sariya, Sand" maxlength="80" required>
+    <button class="btn" style="margin-top:14px">Add to catalog</button>
+  </form>
+  <div class="sechead"><h2>Product catalog</h2><span class="sp"></span><span class="count" id="prodCount"></span></div>
+  <div id="prodBody"></div>
+  <p class="hint">Products with stock history can be renamed but not deleted, to keep existing stock and sales history intact.</p>
+</section>
+</main>
+</div>
+
+<!-- Log-a-sale dialog -->
+<style>
+dialog{border:0;padding:0;background:var(--paper);color:var(--ink);width:min(94vw,440px);border-top:5px solid var(--yellow);box-shadow:0 24px 60px rgba(0,0,0,.3)}
+dialog::backdrop{background:rgba(15,20,30,.55)}
+dialog form{padding:24px}
+dialog h2{font-size:20px}
+dialog .sub{color:var(--muted);margin:4px 0 16px;font-size:14px}
+dialog .f{margin-bottom:14px}
+dialog .row{display:flex;gap:10px;justify-content:flex-end;margin-top:6px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(20px);background:var(--ink);color:var(--bg);padding:12px 18px;border-left:5px solid var(--yellow);font-size:14px;opacity:0;pointer-events:none;transition:.2s;z-index:50;max-width:calc(100vw - 32px)}
+#toast.on{opacity:1;transform:translateX(-50%)}
+#toast.err{border-left-color:var(--red)}
+</style>
+<dialog id="dlg">
+  <form id="dlgForm" method="dialog">
+    <h2 id="dlgTitle">Log a sale</h2>
+    <p class="sub" id="dlgSub"></p>
+    <div class="f"><label class="lbl" for="dQty">Quantity</label><input id="dQty" type="number" inputmode="decimal" step="any" min="0" required></div>
+    <div class="f"><label class="lbl" for="dAmt">Total amount (Rs.)</label><input id="dAmt" type="number" inputmode="decimal" step="any" min="0" required></div>
+    <div class="f"><label class="lbl" for="dAt">Date &amp; time (blank = now)</label><input id="dAt" type="datetime-local"></div>
+    <div class="row"><button class="btn ghost" type="button" id="dlgCancel">Cancel</button><button class="btn y" id="dlgOk">Record sale</button></div>
+  </form>
+</dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+{
+// ---------- helpers ----------
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const r3 = n => Math.round(n * 1000) / 1000;
+const rs = n => 'Rs. ' + (+n || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const qn = n => (+n || 0).toLocaleString('en-US', {maximumFractionDigits: 3});
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const today = () => ymd(new Date());
+const fmtD = s => { if (!s) return ''; const [y,m,d] = String(s).slice(0,10).split('-'); return `${d}/${m}/${y}`; };
+const fmtT = iso => { const d = new Date(iso); return `${pad(d.getDate())}/${pad(d.getMonth()+1)}/${d.getFullYear()}, ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const dayOf = iso => ymd(new Date(iso));
+const localToIso = v => v ? new Date(v).toISOString() : null; // datetime-local -> ISO (browser timezone)
+const PAGE = 15;
+
+let toastT;
+function toast(msg, err) {
+  const t = $('#toast'); t.textContent = msg; t.className = 'on' + (err ? ' err' : '');
+  clearTimeout(toastT); toastT = setTimeout(() => t.className = '', err ? 5000 : 2600);
+}
+
+async function api(path, opts = {}) {
+  const r = await fetch('/api/' + path, {
+    method: opts.method || 'GET',
+    headers: opts.body ? {'Content-Type': 'application/json'} : {},
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+    credentials: 'same-origin',
+  });
+  let data = {}; try { data = await r.json(); } catch {}
+  if (r.status === 401 && path !== 'login') { showLogin(); throw new Error('Please sign in again'); }
+  if (!r.ok) throw new Error(data.error || 'Something went wrong (' + r.status + ')');
+  return data;
+}
+
+// Run an async action with a busy button and error toast.
+async function act(btn, fn) {
+  if (btn) btn.disabled = true;
+  try { await fn(); } catch (e) { toast(e.message, true); } finally { if (btn) btn.disabled = false; }
+}
+
+// ---------- state ----------
+let S = {products: [], batches: [], sales: [], expenseHeads: [], expenses: []};
+let D = {pmap: new Map(), bmap: new Map(), list: []};
+const ui = {logPage: 0, showAllClosed: false};
+
+function derive() {
+  const pmap = new Map(S.products.map(p => [p.id, p]));
+  const bmap = new Map(S.batches.map(b => [b.id, {...b, rev: 0}]));
+  for (const s of S.sales) for (const pt of s.parts || []) {
+    const b = bmap.get(pt.b); if (b) b.rev += s.qty ? s.amount * pt.q / s.qty : 0;
+  }
+  for (const b of bmap.values()) {
+    b.rem = Math.max(0, r3(b.qty - b.used));
+    b.avg = b.qty ? b.total_cost / b.qty : 0;
+    b.closed = b.rem <= 0.0005;
+    b.pname = pmap.get(b.product_id)?.name || '—';
+  }
+  D = {pmap, bmap, list: [...bmap.values()]};
+}
+
+async function load() {
+  $('#sync').textContent = 'Syncing…';
+  try {
+    S = await api('data');
+    derive(); renderAll();
+    $('#sync').textContent = 'Saved · ' + new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+  } catch (e) {
+    $('#sync').textContent = 'Offline';
+    toast(e.message, true);
+  }
+}
+
+// FIFO: oldest active batch first. `taken` = units already claimed by earlier rows.
+function fifo(productId, qty, taken = new Map()) {
+  const parts = []; let left = r3(qty);
+  const bs = D.list.filter(b => b.product_id === productId)
+    .sort((a, b) => a.delivered_on.localeCompare(b.delivered_on) || a.id - b.id);
+  for (const b of bs) {
+    const avail = r3(b.rem - (taken.get(b.id) || 0));
+    if (avail <= 0 || left <= 0) continue;
+    const q = r3(Math.min(avail, left)); parts.push({b: b.id, q}); left = r3(left - q);
+  }
+  const stock = r3(bs.reduce((s, b) => s + Math.max(0, b.rem - (taken.get(b.id) || 0)), 0));
+  return {parts, short: left > 0.0005, stock};
+}
+
+// ---------- product selects ----------
+function fillSelects() {
+  const opts = S.products.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  document.querySelectorAll('select.prodsel').forEach(sel => {
+    if (document.activeElement === sel) return;
+    const v = sel.value;
+    sel.innerHTML = `<option value="">${esc(sel.dataset.ph)}</option>` + opts;
+    if ([...sel.options].some(o => o.value === v)) sel.value = v;
+  });
+}
+
+// ---------- STOCK YARD ----------
+function card(b) {
+  const pct = Math.max(0, Math.min(100, b.rem / b.qty * 100));
+  const profit = b.rev - b.total_cost;
+  return `<article class="card ${b.closed ? 'done' : ''}">
+    <header><div><h3>${esc(b.pname)}</h3><small>Batch #${b.id}</small></div><span class="stamp">${b.closed ? 'Sold out' : 'Active'}</span></header>
+    <dl>
+      <dt>Total cost</dt><dd>${rs(b.total_cost)}</dd>
+      <dt>Avg cost / unit</dt><dd>${rs(b.avg)}</dd>
+      <dt>Bought</dt><dd>${qn(b.qty)} units</dd>
+      <dt>Remaining</dt><dd>${qn(b.rem)} units</dd>
+      <dt>Delivered</dt><dd>${fmtD(b.delivered_on)}</dd>
+      ${b.closed ? `<dt>Closed</dt><dd>${b.last_sale ? fmtD(dayOf(b.last_sale)) : '—'}</dd>` : ''}
+    </dl>
+    <div class="meter" title="${Math.round(pct)}% left"><i style="width:${pct}%"></i></div>
+    <footer>${b.closed
+      ? `<span class="depl">DEPLETED</span><span class="pl ${profit >= 0 ? 'pos' : 'neg'}">${profit >= 0 ? '+' : ''}${rs(profit)}</span>`
+      : `<button class="btn sm y" data-act="logsale" data-id="${b.id}">Log a sale</button>${b.used > 0 ? '' : `<button class="btn sm danger" data-act="delbatch" data-id="${b.id}">Delete</button>`}`}
+    </footer></article>`;
+}
+
+function renderStock() {
+  const m = $('#month').value;
+  const inMonth = b => !m || b.delivered_on.startsWith(m);
+  const byDate = (a, b) => b.delivered_on.localeCompare(a.delivered_on) || b.id - a.id;
+  const active = D.list.filter(b => !b.closed && inMonth(b)).sort(byDate);
+  const closed = D.list.filter(b => b.closed && inMonth(b)).sort(byDate);
+  $('#activeCount').textContent = active.length + ' in stock';
+  $('#closedCount').textContent = closed.length + ' closed';
+  $('#active').innerHTML = active.length ? `<div class="cards">${active.map(card).join('')}</div>`
+    : `<div class="empty"><b>No active batches${m ? ' this month' : ''}</b>Log a delivery above to add stock.</div>`;
+  const shown = ui.showAllClosed ? closed : closed.slice(0, 12);
+  $('#closed').innerHTML = closed.length
+    ? `<div class="cards">${shown.map(card).join('')}</div>${closed.length > shown.length ? `<button class="btn ghost more" data-act="moreclosed">Show all ${closed.length} sold-out batches</button>` : ''}`
+    : `<div class="empty"><b>Nothing sold out yet</b>Batches move here once every unit is sold.</div>`;
+}
+
+function intakeAvg() {
+  const c = +$('#inCost').value, q = +$('#inQty').value;
+  $('#inAvg').textContent = c > 0 && q > 0 ? '· Avg cost / unit: ' + rs(c / q) : '';
+}
+
+// ---------- RECORD SALE ----------
+let rows = [{p: '', q: '', a: ''}];
+
+function renderRows() {
+  const opts = S.products.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  $('#rows').innerHTML = rows.map((r, i) => `<div class="srow" data-i="${i}">
+    <div><label class="lbl" for="rp${i}">Product</label><select id="rp${i}" data-f="p"><option value="">Select…</option>${opts}</select></div>
+    <div><label class="lbl" for="rq${i}">Quantity</label><input id="rq${i}" data-f="q" type="number" inputmode="decimal" step="any" min="0"></div>
+    <div><label class="lbl" for="ra${i}">Total amount (Rs.)</label><input id="ra${i}" data-f="a" type="number" inputmode="decimal" step="any" min="0"></div>
+    <button class="btn x" type="button" data-act="rmrow" data-i="${i}" aria-label="Remove row">✕</button>
+    <div class="info" id="ri${i}"></div></div>`).join('');
+  rows.forEach((r, i) => { $('#rp' + i).value = r.p; $('#rq' + i).value = r.q; $('#ra' + i).value = r.a; });
+  previewRows();
+}
+
+// Show which batches each row will draw from, without touching the inputs.
+function previewRows() {
+  const taken = new Map(); let total = 0;
+  rows.forEach((r, i) => {
+    const el = $('#ri' + i); if (!el) return;
+    const pid = +r.p, q = +r.q;
+    total += +r.a || 0;
+    if (!pid) { el.textContent = ''; el.className = 'info'; return; }
+    const f = fifo(pid, q > 0 ? q : 0, taken);
+    if (!(q > 0)) { el.textContent = `${qn(f.stock)} in stock`; el.className = 'info'; return; }
+    if (f.short) { el.textContent = `Only ${qn(f.stock)} in stock`; el.className = 'info bad'; return; }
+    f.parts.forEach(p => taken.set(p.b, r3((taken.get(p.b) || 0) + p.q)));
+    const unit = +r.a > 0 ? ` · Rs. ${(+r.a / q).toLocaleString('en-US', {maximumFractionDigits: 2})}/unit` : '';
+    el.textContent = 'From ' + f.parts.map(p => `Batch #${p.b} (${qn(p.q)})`).join(' → ') + unit;
+    el.className = 'info';
+  });
+  $('#saleTotal').textContent = total ? 'Total ' + rs(total) : '';
+}
+
+// ---------- SALES LOG ----------
+function logFiltered() {
+  const d = $('#fDate').value, p = +$('#fProd').value, b = +$('#fBatch').value;
+  return S.sales.filter(s => (!d || dayOf(s.sold_at) === d) && (!p || s.product_id === p) && (!b || s.parts.some(x => x.b === b)));
+}
+
+function fillBatchFilter() {
+  const p = +$('#fProd').value, sel = $('#fBatch'), v = sel.value;
+  if (!p) { sel.innerHTML = '<option value="">Select a product first</option>'; sel.disabled = true; return; }
+  const bs = D.list.filter(b => b.product_id === p).sort((a, b) => b.id - a.id);
+  sel.innerHTML = '<option value="">All batches</option>' + bs.map(b => `<option value="${b.id}">Batch #${b.id} · ${fmtD(b.delivered_on)}${b.closed ? ' (sold out)' : ''}</option>`).join('');
+  sel.disabled = false;
+  if ([...sel.options].some(o => o.value === v)) sel.value = v;
+}
+
+function renderLog() {
+  const list = logFiltered();
+  const pages = Math.max(1, Math.ceil(list.length / PAGE));
+  ui.logPage = Math.min(ui.logPage, pages - 1);
+  const slice = list.slice(ui.logPage * PAGE, ui.logPage * PAGE + PAGE);
+  const sumQ = list.reduce((s, x) => s + x.qty, 0), sumA = list.reduce((s, x) => s + x.amount, 0);
+  const filtered = $('#fDate').value || $('#fProd').value;
+  $('#logBody').innerHTML = !list.length
+    ? `<div class="empty"><b>No sales${filtered ? ' match these filters' : ' yet'}</b>${filtered ? 'Try another date or product.' : 'Record a sale to see it here.'}</div>`
+    : `<div class="scroll tablewrap"><table class="stack"><thead><tr><th>Date</th><th>Product</th><th>Batches</th><th class="r">Qty sold</th><th class="r">Total received</th><th></th></tr></thead><tbody>
+      ${slice.map(s => `<tr><td>${fmtT(s.sold_at)}</td><td>${esc(D.pmap.get(s.product_id)?.name || '—')}</td>
+        <td>${s.parts.map(p => 'Batch #' + p.b).join(', ')}</td><td class="r money">${qn(s.qty)}</td><td class="r money">${rs(s.amount)}</td>
+        <td class="r"><button class="btn sm danger" data-act="delsale" data-id="${s.id}" title="Undo this sale and return the units to stock">Undo</button></td></tr>`).join('')}
+      </tbody>${filtered ? `<tfoot><tr><td data-l="Filtered total">Filtered total</td><td></td><td></td><td class="r money" data-l="Qty">${qn(sumQ)}</td><td class="r money" data-l="Received">${rs(sumA)}</td><td></td></tr></tfoot>` : ''}</table></div>
+      <div class="pager"><button class="btn ghost sm" data-act="pg" data-d="-1" ${ui.logPage ? '' : 'disabled'}>← Prev</button>
+      <span class="count">${list.length} sales · page ${ui.logPage + 1} of ${pages}</span>
+      <button class="btn ghost sm" data-act="pg" data-d="1" ${ui.logPage < pages - 1 ? '' : 'disabled'}>Next →</button></div>`;
+}
+
+// ---------- MARGINS ----------
+function closedBatches() {
+  return D.list.filter(b => b.closed).sort((a, b) => String(b.last_sale).localeCompare(String(a.last_sale)) || b.id - a.id);
+}
+function renderMargins() {
+  const list = closedBatches();
+  const cost = list.reduce((s, b) => s + b.total_cost, 0), rev = list.reduce((s, b) => s + b.rev, 0), net = rev - cost;
+  const losses = list.filter(b => b.rev < b.total_cost).length;
+  $('#marStats').innerHTML = `
+    <div class="stat"><span class="lbl">Closed batches</span><b>${list.length}</b></div>
+    <div class="stat"><span class="lbl">Absolute cost</span><b class="money">${rs(cost)}</b></div>
+    <div class="stat"><span class="lbl">Total revenue</span><b class="money">${rs(rev)}</b></div>
+    <div class="stat"><span class="lbl">Net profit${losses ? ` · ${losses} at a loss` : ''}</span><b class="money ${net >= 0 ? 'pos' : 'neg'}">${rs(net)}</b></div>`;
+  $('#marBody').innerHTML = !list.length
+    ? `<div class="empty"><b>No closed batches yet</b>A batch shows its profit here once all its units are sold.</div>`
+    : `<div class="scroll"><table class="stack"><thead><tr><th>Batch</th><th>Product</th><th>Closed</th><th class="r">Absolute cost</th><th class="r">Total revenue</th><th class="r">Net profit</th><th class="r">Margin</th></tr></thead><tbody>
+      ${list.map(b => { const p = b.rev - b.total_cost; return `<tr><td>#${b.id}</td><td>${esc(b.pname)}</td><td>${b.last_sale ? fmtD(dayOf(b.last_sale)) : '—'}</td>
+        <td class="r money">${rs(b.total_cost)}</td><td class="r money">${rs(b.rev)}</td><td class="r money ${p >= 0 ? 'pos' : 'neg'}">${rs(p)}</td>
+        <td class="r money ${p >= 0 ? 'pos' : 'neg'}">${b.total_cost ? (p / b.total_cost * 100).toFixed(1) + '%' : '—'}</td></tr>`; }).join('')}
+      </tbody></table></div>`;
+}
+
+// ---------- KHAATA ----------
+function khaataRows(pid) {
+  const ev = [];
+  for (const b of D.list) if (b.product_id === pid) ev.push({t: b.delivered_on + 'T00:00', k: 0, id: b.id, b});
+  for (const s of S.sales) if (s.product_id === pid) ev.push({t: ymd(new Date(s.sold_at)) + 'T' + new Date(s.sold_at).toTimeString().slice(0, 8), k: 1, id: s.id, s});
+  ev.sort((a, b) => a.t.localeCompare(b.t) || a.k - b.k || a.id - b.id);
+  let qty = 0, held = 0;
+  return ev.map(e => {
+    if (e.b) { qty += e.b.qty; held += e.b.total_cost; return {date: e.b.delivered_on, buy: e.b.qty, amt: e.b.total_cost, qty, held, note: 'Batch #' + e.b.id}; }
+    const out = e.s.parts.reduce((c, p) => c + p.q * (D.bmap.get(p.b)?.avg || 0), 0);
+    qty -= e.s.qty; held -= out;
+    return {date: dayOf(e.s.sold_at), sell: e.s.qty, amt: e.s.amount, qty: r3(qty), held: Math.abs(held) < 0.005 ? 0 : held};
+  });
+}
+function renderKhaata() {
+  const pid = +$('#kProd').value;
+  if (!pid) { $('#kBody').innerHTML = `<div class="empty"><b>No product selected</b>Pick a product above to see its running purchase/sale ledger.</div>`; return; }
+  const list = khaataRows(pid);
+  if (!list.length) { $('#kBody').innerHTML = `<div class="empty"><b>No entries yet</b>This product has no deliveries or sales.</div>`; return; }
+  const last = list[list.length - 1];
+  const bought = list.reduce((s, r) => s + (r.buy || 0), 0), sold = list.reduce((s, r) => s + (r.sell || 0), 0);
+  const rev = list.reduce((s, r) => s + (r.sell ? r.amt : 0), 0);
+  $('#kBody').innerHTML = `<div class="stats">
+      <div class="stat"><span class="lbl">Qty in shop</span><b>${qn(last.qty)}</b></div>
+      <div class="stat"><span class="lbl">Held in stock</span><b class="money">${rs(last.held)}</b></div>
+      <div class="stat"><span class="lbl">Total bought / sold</span><b>${qn(bought)} / ${qn(sold)}</b></div>
+      <div class="stat"><span class="lbl">Total received</span><b class="money">${rs(rev)}</b></div></div>
+    <div class="scroll"><table class="stack"><thead><tr><th>Date</th><th class="r">Purchase</th><th class="r">Sale</th><th class="r">Amount</th><th class="r">Qty in shop</th><th class="r">Held in stock (Rs.)</th></tr></thead><tbody>
+    ${list.map(r => `<tr><td>${fmtD(r.date)}${r.note ? ` <small class="count">${r.note}</small>` : ''}</td><td class="r money">${r.buy ? qn(r.buy) : '—'}</td><td class="r money">${r.sell ? qn(r.sell) : '—'}</td>
+      <td class="r money">${rs(r.amt)}</td><td class="r money">${qn(r.qty)}</td><td class="r money">${rs(r.held)}</td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+
+// ---------- PRODUCTS ----------
+let renaming = null;
+function renderProducts() {
+  const used = new Set(S.batches.map(b => b.product_id));
+  $('#prodCount').textContent = S.products.length + ' products';
+  $('#prodBody').innerHTML = !S.products.length
+    ? `<div class="empty"><b>Catalog is empty</b>Add your first product above, e.g. Cement, Bricks, Sariya.</div>`
+    : `<div class="scroll"><table class="stack"><thead><tr><th>Product</th><th>In shop</th><th>Added</th><th class="r">Action</th></tr></thead><tbody>
+      ${S.products.map(p => {
+        const inShop = D.list.filter(b => b.product_id === p.id).reduce((s, b) => s + b.rem, 0);
+        return renaming === p.id
+        ? `<tr><td colspan="4"><form class="ren" data-rename="${p.id}"><input id="ren${p.id}" value="${esc(p.name)}" maxlength="80" required aria-label="New name"><button class="btn sm">Save</button><button class="btn sm ghost" type="button" data-act="rencancel">Cancel</button></form></td></tr>`
+        : `<tr><td>${esc(p.name)}</td><td class="money">${qn(inShop)}</td><td>${fmtD(dayOf(p.created_at))}</td><td><div class="acts">
+            <button class="btn sm" data-act="rename" data-id="${p.id}">Rename</button>
+            ${used.has(p.id) ? '' : `<button class="btn sm danger" data-act="delprod" data-id="${p.id}">Delete</button>`}</div></td></tr>`;
+      }).join('')}</tbody></table></div>`;
+  if (renaming) { const i = $('#ren' + renaming); if (i) { i.focus(); i.select(); } }
+}
+
+function renderAll() {
+  fillSelects(); fillHeadSelects(); renderStock(); previewRows(); fillBatchFilter(); renderLog(); renderMonthly(); renderExpenses(); renderMargins(); renderKhaata(); renderProducts();
+  // refresh product lists inside sale rows if a product was added
+  document.querySelectorAll('#rows select').forEach(sel => {
+    if (sel.options.length - 1 !== S.products.length && document.activeElement !== sel) {
+      const v = sel.value;
+      sel.innerHTML = '<option value="">Select…</option>' + S.products.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+      sel.value = v;
+    }
+  });
+}
+
+// ---------- CSV ----------
+function csv(rows) { return rows.map(r => r.map(v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v).join(',')).join('\n'); }
+function download(name, text) {
+  const blob = new Blob(['\ufeff' + text], {type: 'text/csv;charset=utf-8'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// ---------- routing ----------
+const TABS = ['stock', 'sale', 'log', 'monthly', 'expenses', 'margins', 'khaata', 'products'];
+function route() {
+  const t = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'stock';
+  TABS.forEach(x => $('#v-' + x).hidden = x !== t);
+  document.querySelectorAll('#tabs a').forEach(a => a.toggleAttribute('aria-current', a.getAttribute('href') === '#' + t));
+}
+addEventListener('hashchange', route);
+
+// ---------- auth ----------
+function showLogin() { $('#app').hidden = true; $('#login').hidden = false; setTimeout(() => $('#pw').focus(), 50); }
+function showApp() { $('#login').hidden = true; $('#app').hidden = false; route(); load(); }
+
+$('#loginForm').addEventListener('submit', e => {
+  e.preventDefault(); $('#loginErr').textContent = '';
+  act($('#loginBtn'), async () => {
+    try { await api('login', {method: 'POST', body: {password: $('#pw').value}}); $('#pw').value = ''; showApp(); }
+    catch (err) { $('#loginErr').textContent = err.message; $('#pw').select(); }
+  });
+});
+$('#logout').addEventListener('click', () => act($('#logout'), async () => { await api('logout', {method: 'POST'}); S = {products: [], batches: [], sales: [], expenseHeads: [], expenses: []}; derive(); showLogin(); }));
+
+// ---------- events ----------
+$('#intake').addEventListener('submit', e => {
+  e.preventDefault();
+  act(e.submitter, async () => {
+    const r = await api('batches', {method: 'POST', body: {productId: +$('#inProd').value, cost: $('#inCost').value, qty: $('#inQty').value, date: $('#inDate').value, today: today()}});
+    toast(`Batch #${r.id} logged`);
+    $('#inCost').value = ''; $('#inQty').value = ''; $('#inDate').value = ''; intakeAvg();
+    await load();
+  });
+});
+['#inCost', '#inQty'].forEach(s => $(s).addEventListener('input', intakeAvg));
+$('#month').addEventListener('input', renderStock);
+$('#monthClear').addEventListener('click', () => { $('#month').value = ''; renderStock(); });
+
+$('#rows').addEventListener('input', e => {
+  const row = e.target.closest('.srow'); if (!row || !e.target.dataset.f) return;
+  rows[+row.dataset.i][e.target.dataset.f] = e.target.value; previewRows();
+});
+$('#addRow').addEventListener('click', () => { rows.push({p: '', q: '', a: ''}); renderRows(); $('#rp' + (rows.length - 1)).focus(); });
+$('#saleForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const items = rows.filter(r => r.p || r.q || r.a);
+  if (!items.length) return toast('Add at least one product', true);
+  for (const [i, r] of items.entries()) {
+    if (!r.p) return toast(`Row ${i + 1}: pick a product`, true);
+    if (!(+r.q > 0)) return toast(`Row ${i + 1}: enter a quantity`, true);
+    if (r.a === '' || +r.a < 0) return toast(`Row ${i + 1}: enter the total amount`, true);
+  }
+  act($('#saleBtn'), async () => {
+    const r = await api('sales', {method: 'POST', body: {soldAt: localToIso($('#saleAt').value), items: items.map(r => ({productId: +r.p, qty: +r.q, amount: +r.a}))}});
+    toast(`${r.ids.length} sale${r.ids.length > 1 ? 's' : ''} recorded`);
+    rows = [{p: '', q: '', a: ''}]; $('#saleAt').value = '';
+    await load(); renderRows();
+  });
+});
+
+['#fDate', '#fBatch'].forEach(s => $(s).addEventListener('input', () => { ui.logPage = 0; renderLog(); }));
+$('#fProd').addEventListener('input', () => { ui.logPage = 0; $('#fBatch').value = ''; fillBatchFilter(); renderLog(); });
+$('#kProd').addEventListener('input', renderKhaata);
+
+$('#logCsv').addEventListener('click', () => {
+  const list = logFiltered();
+  download(`sales-${today()}.csv`, csv([['Date', 'Time', 'Product', 'Batches', 'Qty sold', 'Total received (Rs)'],
+    ...list.map(s => [fmtD(dayOf(s.sold_at)), fmtT(s.sold_at).split(', ')[1], D.pmap.get(s.product_id)?.name || '', s.parts.map(p => '#' + p.b + ' (' + p.q + ')').join(' '), s.qty, s.amount.toFixed(2)])]));
+});
+$('#marCsv').addEventListener('click', () => {
+  download(`margins-${today()}.csv`, csv([['Batch', 'Product', 'Delivered', 'Closed', 'Qty', 'Absolute cost (Rs)', 'Total revenue (Rs)', 'Net profit (Rs)'],
+    ...closedBatches().map(b => ['#' + b.id, b.pname, fmtD(b.delivered_on), b.last_sale ? fmtD(dayOf(b.last_sale)) : '', b.qty, b.total_cost.toFixed(2), b.rev.toFixed(2), (b.rev - b.total_cost).toFixed(2)])]));
+});
+
+$('#prodForm').addEventListener('submit', e => {
+  e.preventDefault();
+  act(e.submitter, async () => {
+    const p = await api('products', {method: 'POST', body: {name: $('#newProd').value}});
+    toast(`${p.name} added`); $('#newProd').value = ''; await load();
+  });
+});
+$('#prodBody').addEventListener('submit', e => {
+  const f = e.target.closest('form[data-rename]'); if (!f) return; e.preventDefault();
+  const id = +f.dataset.rename;
+  act(f.querySelector('button'), async () => { await api('products', {method: 'PATCH', body: {id, name: $('#ren' + id).value}}); renaming = null; toast('Renamed'); await load(); });
+});
+
+// Two-step delete: first click arms the button, second click within 4 s confirms.
+function confirmed(btn) {
+  if (btn.classList.contains('armed')) return true;
+  const old = btn.textContent; btn.classList.add('armed'); btn.textContent = 'Sure?';
+  setTimeout(() => { btn.classList.remove('armed'); btn.textContent = old; }, 4000);
+  return false;
+}
+
+document.addEventListener('click', e => {
+  const btn = e.target.closest('[data-act]'); if (!btn) return;
+  const id = +btn.dataset.id, a = btn.dataset.act;
+  if (a === 'logsale') openDlg(id);
+  else if (a === 'moreclosed') { ui.showAllClosed = true; renderStock(); }
+  else if (a === 'rmrow') { rows.splice(+btn.dataset.i, 1); if (!rows.length) rows.push({p: '', q: '', a: ''}); renderRows(); }
+  else if (a === 'pg') { ui.logPage += +btn.dataset.d; renderLog(); }
+  else if (a === 'rename') { renaming = id; renderProducts(); }
+  else if (a === 'rencancel') { renaming = null; renderProducts(); }
+  else if (a === 'delbatch' && confirmed(btn)) act(btn, async () => { await api('batches?id=' + id, {method: 'DELETE'}); toast(`Batch #${id} deleted`); await load(); });
+  else if (a === 'delsale' && confirmed(btn)) act(btn, async () => { await api('sales?id=' + id, {method: 'DELETE'}); toast('Sale undone — units returned to stock'); await load(); });
+  else if (a === 'delprod' && confirmed(btn)) act(btn, async () => { await api('products?id=' + id, {method: 'DELETE'}); toast('Product deleted'); await load(); });
+});
+
+
+// ---------- MONTHLY ----------
+const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const WD = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+const thisMonth = () => today().slice(0, 7);
+const monthName = m => { const [y, mo] = m.split('-'); return MONTHS[+mo - 1] + ' ' + y; };
+const shiftMonth = (m, d) => { const [y, mo] = m.split('-').map(Number); const t = new Date(y, mo - 1 + d, 1); return ymd(t).slice(0, 7); };
+const headName = id => S.expenseHeads.find(h => h.id === id)?.name || '—';
+
+// Totals for every day of a month: sales in, stock bought, other expenses.
+function monthDays(m) {
+  const [y, mo] = m.split('-').map(Number);
+  let last = new Date(y, mo, 0).getDate();
+  const t = today();
+  if (m === t.slice(0, 7)) last = +t.slice(8, 10);
+  if (m > t.slice(0, 7)) last = 0;
+  const days = new Map();
+  for (let d = 1; d <= last; d++) days.set(`${m}-${pad(d)}`, {sales: 0, n: 0, stock: 0, exp: 0});
+  for (const s of S.sales) { const r = days.get(dayOf(s.sold_at)); if (r) { r.sales += s.amount; r.n++; } }
+  for (const b of S.batches) { const r = days.get(b.delivered_on); if (r) r.stock += b.total_cost; }
+  for (const e of S.expenses) { const r = days.get(e.spent_on); if (r) r.exp += e.amount; }
+  return [...days].map(([date, r]) => ({date, ...r, spend: r.stock + r.exp, diff: r.sales - r.stock - r.exp}));
+}
+
+function renderMonthly() {
+  const inp = $('#monMonth'); if (!inp.value) inp.value = thisMonth();
+  const m = inp.value, days = monthDays(m), t = today();
+  if (!days.length) { $('#monBody').innerHTML = `<div class="empty"><b>${monthName(m)} hasn't started yet</b>Pick this month or an earlier one.</div>`; return; }
+  const tot = days.reduce((a, r) => ({sales: a.sales + r.sales, n: a.n + r.n, stock: a.stock + r.stock, exp: a.exp + r.exp}), {sales: 0, n: 0, stock: 0, exp: 0});
+  const spend = tot.stock + tot.exp, diff = tot.sales - spend;
+  const salesDays = days.filter(r => r.n).length;
+  const sign = v => `<span class="${v >= 0 ? 'pos' : 'neg'}">${rs(v)}</span>`;
+
+  // spending by type: stock + each expense name
+  const byHead = new Map();
+  for (const e of S.expenses) if (e.spent_on.startsWith(m)) byHead.set(e.head_id, (byHead.get(e.head_id) || 0) + e.amount);
+  const types = [{name: 'Stock bought', amt: tot.stock, stock: 1}, ...[...byHead].map(([id, amt]) => ({name: headName(id), amt})).sort((a, b) => b.amt - a.amt)].filter(x => x.amt > 0);
+  const maxT = Math.max(1, ...types.map(x => x.amt));
+
+  $('#monBody').innerHTML = `
+    <div class="scroll"><table class="stack"><thead><tr><th>Date</th><th class="r">Sales (Rs.)</th><th class="r">Stock bought</th><th class="r">Other expenses</th><th class="r">Total spending</th><th class="r">Difference</th></tr></thead><tbody>
+    ${days.map(r => { const dt = new Date(r.date + 'T12:00'); const z = !r.sales && !r.spend;
+      return `<tr class="${z ? 'zero' : ''} ${r.date === t ? 'today' : ''}"><td>${pad(dt.getDate())} ${MONTHS[dt.getMonth()].slice(0, 3)} <small class="count">${WD[dt.getDay()]}</small></td>
+      <td class="r money">${r.sales ? rs(r.sales) : '—'}${r.n ? ` <small class="count">(${r.n})</small>` : ''}</td>
+      <td class="r money">${r.stock ? rs(r.stock) : '—'}</td><td class="r money">${r.exp ? rs(r.exp) : '—'}</td>
+      <td class="r money">${r.spend ? rs(r.spend) : '—'}</td><td class="r money">${z ? '—' : sign(r.diff)}</td></tr>`; }).join('')}
+    </tbody><tfoot><tr><td data-l="">Month total</td><td class="r money" data-l="Sales">${rs(tot.sales)}</td><td class="r money" data-l="Stock bought">${rs(tot.stock)}</td>
+      <td class="r money" data-l="Other expenses">${rs(tot.exp)}</td><td class="r money" data-l="Total spending">${rs(spend)}</td><td class="r money" data-l="Difference">${sign(diff)}</td></tr></tfoot></table></div>
+
+    <div class="result">
+      <h2>${monthName(m)} result${m === t.slice(0, 7) ? ' (so far)' : ''}</h2>
+      <dl class="sum">
+        <dt>Total sales</dt><dd>${rs(tot.sales)}</dd>
+        <dt>− Total spending</dt><dd>${rs(spend)}</dd>
+        <dt class="sub">Stock bought</dt><dd class="sub">${rs(tot.stock)}</dd>
+        <dt class="sub">Other expenses</dt><dd class="sub">${rs(tot.exp)}</dd>
+        <dt class="eq">= Amount</dt><dd class="eq ${diff >= 0 ? 'pos' : 'neg'}">${rs(diff)}</dd>
+      </dl>
+      <p class="verdict">${tot.n} sales on ${salesDays} day${salesDays === 1 ? '' : 's'}. ${diff >= 0 ? 'More money came in from sales than went out this month.' : 'More money went out than came in from sales this month.'}</p>
+      ${types.length ? `<div class="bytype"><h3>Spending by type</h3>${types.map(x => `<div class="bt ${x.stock ? 'stock' : ''}"><span>${esc(x.name)}</span><i style="width:${x.amt / maxT * 100}%"></i><b>${rs(x.amt)}</b></div>`).join('')}</div>` : ''}
+    </div>`;
+}
+
+$('#monMonth').addEventListener('input', renderMonthly);
+$('#monPrev').addEventListener('click', () => { $('#monMonth').value = shiftMonth($('#monMonth').value || thisMonth(), -1); renderMonthly(); });
+$('#monNext').addEventListener('click', () => { $('#monMonth').value = shiftMonth($('#monMonth').value || thisMonth(), 1); renderMonthly(); });
+$('#monNow').addEventListener('click', () => { $('#monMonth').value = thisMonth(); renderMonthly(); });
+$('#monCsv').addEventListener('click', () => {
+  const m = $('#monMonth').value || thisMonth(), days = monthDays(m);
+  const tot = k => days.reduce((a, r) => a + r[k], 0);
+  download(`monthly-${m}.csv`, csv([['Date', 'Sales (Rs)', 'Number of sales', 'Stock bought (Rs)', 'Other expenses (Rs)', 'Total spending (Rs)', 'Difference (Rs)'],
+    ...days.map(r => [fmtD(r.date), r.sales.toFixed(2), r.n, r.stock.toFixed(2), r.exp.toFixed(2), r.spend.toFixed(2), r.diff.toFixed(2)]),
+    ['Total', tot('sales').toFixed(2), tot('n'), tot('stock').toFixed(2), tot('exp').toFixed(2), tot('spend').toFixed(2), tot('diff').toFixed(2)]]));
+});
+
+// ---------- EXPENSES ----------
+let renamingHead = null;
+function fillHeadSelects() {
+  const opts = S.expenseHeads.map(h => `<option value="${h.id}">${esc(h.name)}</option>`).join('');
+  document.querySelectorAll('select.headsel').forEach(sel => {
+    if (document.activeElement === sel) return;
+    const v = sel.value;
+    sel.innerHTML = `<option value="">${S.expenseHeads.length ? esc(sel.dataset.ph) : 'Add an expense name below first'}</option>` + opts;
+    if ([...sel.options].some(o => o.value === v)) sel.value = v;
+  });
+}
+
+function renderExpenses() {
+  const inp = $('#exMonth'); if (!inp.value) inp.value = thisMonth();
+  const m = inp.value;
+  const list = S.expenses.filter(e => e.spent_on.startsWith(m));
+  const total = list.reduce((a, e) => a + e.amount, 0);
+  $('#exCount').textContent = `${list.length} in ${monthName(m)}`;
+  $('#exBody').innerHTML = !list.length
+    ? `<div class="empty"><b>No expenses in ${monthName(m)}</b>Add rent, wages or other spending above.</div>`
+    : `<div class="scroll"><table class="stack"><thead><tr><th>Date</th><th>Expense</th><th>Note</th><th class="r">Amount</th><th></th></tr></thead><tbody>
+      ${list.map(e => `<tr><td>${fmtD(e.spent_on)}</td><td>${esc(headName(e.head_id))}</td><td>${esc(e.note)}</td><td class="r money">${rs(e.amount)}</td>
+        <td class="r"><button class="btn sm danger" data-act="delexp" data-id="${e.id}">Delete</button></td></tr>`).join('')}
+      </tbody><tfoot><tr><td data-l="">Total</td><td></td><td></td><td class="r money" data-l="Amount">${rs(total)}</td><td></td></tr></tfoot></table></div>`;
+
+  const used = new Set(S.expenses.map(e => e.head_id));
+  $('#headBody').innerHTML = !S.expenseHeads.length ? '' :
+    `<div class="scroll"><table class="stack"><thead><tr><th>Expense name</th><th class="r">Total ever</th><th class="r">Action</th></tr></thead><tbody>
+    ${S.expenseHeads.map(h => renamingHead === h.id
+      ? `<tr><td colspan="3"><form class="ren" data-renhead="${h.id}"><input id="rh${h.id}" value="${esc(h.name)}" maxlength="60" required aria-label="New name"><button class="btn sm">Save</button><button class="btn sm ghost" type="button" data-act="rhcancel">Cancel</button></form></td></tr>`
+      : `<tr><td>${esc(h.name)}</td><td class="r money">${rs(S.expenses.filter(e => e.head_id === h.id).reduce((a, e) => a + e.amount, 0))}</td><td><div class="acts">
+          <button class="btn sm" data-act="renhead" data-id="${h.id}">Rename</button>
+          ${used.has(h.id) ? '' : `<button class="btn sm danger" data-act="delhead" data-id="${h.id}">Delete</button>`}</div></td></tr>`).join('')}
+    </tbody></table></div>`;
+  if (renamingHead) { const i = $('#rh' + renamingHead); if (i) { i.focus(); i.select(); } }
+}
+
+$('#exMonth').addEventListener('input', renderExpenses);
+$('#expForm').addEventListener('submit', e => {
+  e.preventDefault();
+  act(e.submitter, async () => {
+    const date = $('#exDate').value;
+    await api('expenses', {method: 'POST', body: {headId: +$('#exHead').value, amount: $('#exAmt').value, date, note: $('#exNote').value, today: today()}});
+    toast(`${headName(+$('#exHead').value)} — ${rs($('#exAmt').value)} added`);
+    $('#exAmt').value = ''; $('#exNote').value = ''; $('#exDate').value = '';
+    $('#exMonth').value = (date || today()).slice(0, 7);
+    await load();
+  });
+});
+$('#headForm').addEventListener('submit', e => {
+  e.preventDefault();
+  act(e.submitter, async () => {
+    const h = await api('expense-heads', {method: 'POST', body: {name: $('#newHead').value}});
+    toast(`${h.name} added`); $('#newHead').value = ''; await load();
+    $('#exHead').value = String(h.id);
+  });
+});
+$('#headBody').addEventListener('submit', e => {
+  const f = e.target.closest('form[data-renhead]'); if (!f) return; e.preventDefault();
+  const id = +f.dataset.renhead;
+  act(f.querySelector('button'), async () => { await api('expense-heads', {method: 'PATCH', body: {id, name: $('#rh' + id).value}}); renamingHead = null; toast('Renamed'); await load(); });
+});
+document.addEventListener('click', e => {
+  const btn = e.target.closest('[data-act]'); if (!btn) return;
+  const id = +btn.dataset.id, a = btn.dataset.act;
+  if (a === 'renhead') { renamingHead = id; renderExpenses(); }
+  else if (a === 'rhcancel') { renamingHead = null; renderExpenses(); }
+  else if (a === 'delexp' && confirmed(btn)) act(btn, async () => { await api('expenses?id=' + id, {method: 'DELETE'}); toast('Expense deleted'); await load(); });
+  else if (a === 'delhead' && confirmed(btn)) act(btn, async () => { await api('expense-heads?id=' + id, {method: 'DELETE'}); toast('Expense name deleted'); await load(); });
+});
+
+// ---------- log-a-sale dialog (sell from one specific batch) ----------
+let dlgBatch = null;
+function openDlg(id) {
+  const b = D.bmap.get(id); if (!b) return; dlgBatch = b;
+  $('#dlgTitle').textContent = 'Log a sale — ' + b.pname;
+  $('#dlgSub').textContent = `Batch #${b.id} · ${qn(b.rem)} units left · cost ${rs(b.avg)} per unit`;
+  $('#dQty').value = ''; $('#dQty').max = b.rem; $('#dAmt').value = ''; $('#dAt').value = '';
+  $('#dlg').showModal(); $('#dQty').focus();
+}
+$('#dlgCancel').addEventListener('click', () => $('#dlg').close());
+$('#dlgForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const b = dlgBatch, q = +$('#dQty').value;
+  if (q > b.rem + 0.0005) return toast(`Only ${qn(b.rem)} units left in this batch`, true);
+  act($('#dlgOk'), async () => {
+    await api('sales', {method: 'POST', body: {soldAt: localToIso($('#dAt').value), items: [{productId: b.product_id, qty: q, amount: +$('#dAmt').value, batchId: b.id}]}});
+    $('#dlg').close(); toast(`Sale logged from Batch #${b.id}`); await load();
+  });
+});
+
+// Refresh when coming back to the tab (another device may have added entries).
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('#app').hidden) load(); });
+
+// On phones, tables stack into cards: give each cell its column name as a label.
+new MutationObserver(() => {
+  for (const c of document.querySelectorAll('.stack tbody td:not([data-l])')) {
+    let i = 0, p = c; while ((p = p.previousElementSibling)) i += p.colSpan;
+    c.dataset.l = c.closest('table').tHead?.rows[0].cells[i]?.textContent || '';
+  }
+}).observe(document.body, {childList: true, subtree: true});
+
+// ---------- start ----------
+renderRows();
+api('login').then(r => r.authed ? showApp() : showLogin()).catch(() => showLogin());
+}
+</script>
+</body>
+</html>

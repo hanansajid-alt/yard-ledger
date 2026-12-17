@@ -1,0 +1,30 @@
+import { route, query } from './_lib.js';
+
+// Everything the app needs in one call. The browser works out remaining stock,
+// margins and the khaata from these rows.
+export default route({
+  GET: async () => {
+    const [products, batches, sales, heads, expenses] = await Promise.all([
+      query(`SELECT id, name, created_at FROM products ORDER BY lower(name)`),
+      query(`
+        SELECT b.id, b.product_id, b.total_cost, b.qty, b.delivered_on, b.created_at,
+               COALESCE(u.used, 0) AS used, u.last_sale
+          FROM batches b
+          LEFT JOIN (
+            SELECT sp.batch_id, SUM(sp.qty) AS used, MAX(s.sold_at) AS last_sale
+              FROM sale_parts sp JOIN sales s ON s.id = sp.sale_id
+             GROUP BY sp.batch_id
+          ) u ON u.batch_id = b.id
+         ORDER BY b.delivered_on DESC, b.id DESC`),
+      query(`
+        SELECT s.id, s.product_id, s.qty, s.amount, s.sold_at,
+               json_agg(json_build_object('b', sp.batch_id, 'q', sp.qty) ORDER BY sp.batch_id) AS parts
+          FROM sales s JOIN sale_parts sp ON sp.sale_id = s.id
+         GROUP BY s.id
+         ORDER BY s.sold_at DESC, s.id DESC`),
+      query(`SELECT id, name, created_at FROM expense_heads ORDER BY lower(name)`),
+      query(`SELECT id, head_id, spent_on, amount, note FROM expenses ORDER BY spent_on DESC, id DESC`),
+    ]);
+    return { products: products.rows, batches: batches.rows, sales: sales.rows, expenseHeads: heads.rows, expenses: expenses.rows };
+  },
+});

@@ -1,0 +1,17 @@
+{
+  "name": "yard-ledger",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Batch & costing tracker for a construction materials store",
+  "type": "module",
+  "scripts": {
+    "dev": "node dev-server.js",
+    "start": "node dev-server.js"
+  },
+  "dependencies": {
+    "pg": "^8.13.1"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

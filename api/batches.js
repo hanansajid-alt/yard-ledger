@@ -1,0 +1,30 @@
+import { route, query, HttpError, intId, posNum, nonNeg, getQuery } from './_lib.js';
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export default route({
+  // Log a delivery: one new batch.
+  POST: async (req, res, body) => {
+    const productId = intId(body.productId, 'product');
+    const cost = nonNeg(body.cost, 'Total batch cost');
+    const qty = posNum(body.qty, 'Quantity');
+    let date = body.date;
+    if (date && !DATE_RE.test(date)) throw new HttpError(400, 'Bad delivery date');
+    if (!date) date = body.today && DATE_RE.test(body.today) ? body.today : new Date().toISOString().slice(0, 10);
+    const p = await query(`SELECT 1 FROM products WHERE id = $1`, [productId]);
+    if (!p.rowCount) throw new HttpError(404, 'Product not found');
+    const r = await query(
+      `INSERT INTO batches(product_id, total_cost, qty, delivered_on) VALUES ($1,$2,$3,$4) RETURNING id`,
+      [productId, cost, qty, date]);
+    return { id: r.rows[0].id };
+  },
+
+  // Delete a batch only if nothing has been sold from it yet.
+  DELETE: async (req) => {
+    const id = intId(getQuery(req).id, 'batch');
+    const sold = await query(`SELECT EXISTS(SELECT 1 FROM sale_parts WHERE batch_id = $1) AS s`, [id]);
+    if (sold.rows[0].s) throw new HttpError(409, 'Sales were recorded from this batch, so it can\'t be deleted');
+    await query(`DELETE FROM batches WHERE id = $1`, [id]);
+    return { ok: true };
+  },
+});
