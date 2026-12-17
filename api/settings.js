@@ -73,7 +73,7 @@ export default route({
       const p = (await getSettings(true)).totp_pending;
       if (!p || Date.now() - p.at > 15 * 60000) throw new HttpError(400, 'Setup expired. Press "Set up authenticator app" again.');
       const step = checkTotp(p.secret, body.code);
-      if (step < 0) { await slow(); throw new HttpError(400, 'That code is not right. Check the app shows "Yard Ledger" and try the newest code.'); }
+      if (step < 0) { await slow(); throw new HttpError(400, 'That code is not right. Check the app shows "Mian Building Materials" and try the newest code.'); }
       await setSetting('totp', { secret: p.secret, envFp: envAdminFp(), lastStep: step, since: new Date().toISOString() }, 'Authenticator app turned on');
       await deleteSetting('totp_pending');
     } else if (a === 'totpOff') {

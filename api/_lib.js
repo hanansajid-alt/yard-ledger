@@ -301,7 +301,7 @@ export function checkTotp(secret, code, lastStep = -1) {
   return -1;
 }
 export function totpUri(secret) {
-  return `otpauth://totp/${encodeURIComponent('Yard Ledger:admin')}?secret=${secret}&issuer=${encodeURIComponent('Yard Ledger')}&digits=6&period=30`;
+  return `otpauth://totp/${encodeURIComponent('Mian Building Materials:admin')}?secret=${secret}&issuer=${encodeURIComponent('Mian Building Materials')}&digits=6&period=30`;
 }
 // The authenticator in force (null if never set up, or reset by changing ADMIN_PASSWORD in Vercel).
 export function totpRec(s) {
