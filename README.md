@@ -14,6 +14,7 @@ each batch once it is sold out.
 | **Sales Log** | Every sale, filterable by date, product and batch, 15 per page, with totals and CSV export. **Undo** removes a sale and returns its units to the batches they came from. |
 | **Monthly** | Pick a month (or press Prev / Next). Every date is listed with that day's sales, stock bought, other expenses and the difference. At the end: **total sales − total spending = amount** for the month, and spending by type (stock, rent, wages…). CSV export. |
 | **Expenses** | Create expense names once (Rent, Wages, Transport…), then record amounts against them with a date and an optional note. Stock deliveries are counted as spending automatically, so only add other spending here. |
+| **Stock Check** | Monthly physical count. Pick an "as of" date: each product shows what the app says was in stock at the end of that day. Type what you counted; the difference shows red (short) or green (extra). Print a count sheet, export CSV, and **Save this check** to keep a history (a record only — it never changes stock). Admin and salesman can count; only admin sees Rs. values and can delete a saved check within the edit time. |
 | **Margins** | Each sold-out batch: absolute cost, total revenue, net profit and margin %, plus overall totals and CSV export. |
 | **Khaata** | Running purchase/sale ledger for one product: qty in shop and value held in stock at cost. |
 | **Products** | Add and rename products. A product can be deleted only if it was never stocked. |
@@ -74,6 +75,7 @@ api/batches.js      add / delete batches (deliveries)
 api/sales.js        record sales (FIFO, in one transaction) / undo a sale
 api/expenses.js     add / delete expenses (rent, wages, …)
 api/expense-heads.js add / rename / delete expense names
+api/stock-checks.js monthly stock counts (save / list / delete)
 api/settings.js     admin settings (passwords, edit time, sign out everyone)
 dev-server.js       runs the same app on any computer with Node, without Vercel
 ```

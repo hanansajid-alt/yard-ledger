@@ -131,7 +131,7 @@ nav.tabs a[aria-current]{color:var(--ink);border-bottom-color:var(--yellow)}
 
 <main>
 <nav class="tabs" id="tabs">
-  <a href="#stock">Stock Yard</a><a href="#sale">Record Sale</a><a href="#log">Sales Log</a><a href="#monthly" class="admin-only">Monthly</a><a href="#expenses" class="admin-only">Expenses</a>
+  <a href="#stock">Stock Yard</a><a href="#sale">Record Sale</a><a href="#log">Sales Log</a><a href="#check">Stock Check</a><a href="#monthly" class="admin-only">Monthly</a><a href="#expenses" class="admin-only">Expenses</a>
   <a href="#margins" class="admin-only">Margins</a><a href="#khaata" class="admin-only">Khaata</a><a href="#products" class="admin-only">Products</a>
 </nav>
 
@@ -237,6 +237,56 @@ tfoot td{font-weight:600;border-top:2px solid var(--ink)}
     <div><label class="lbl" for="fBatch">Batch</label><select id="fBatch" disabled><option value="">Select a product first</option></select></div>
   </div>
   <div id="logBody"></div>
+</section>
+
+<!-- ================= STOCK CHECK (monthly physical count) ================= -->
+<style>
+.chkbar{display:flex;gap:14px;align-items:end;flex-wrap:wrap}
+.chkbar>div{width:min(100%,220px)}
+.chkbar .grow{flex:1;width:auto;min-width:200px}
+.chkbar label.tog{display:flex;gap:8px;align-items:center;font-size:14px;height:44px;cursor:pointer}
+.chkbar label.tog input{width:20px;height:20px}
+#chkTable input{height:38px;width:110px;text-align:right;font-family:var(--mono)}
+#chkTable td.diff{font-family:var(--mono);font-weight:600}
+#chkTable tr.short td{background:color-mix(in srgb,var(--red) 8%,transparent)}
+#chkTable tr.extra td{background:color-mix(in srgb,var(--green) 8%,transparent)}
+.chksum{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:14px 0 30px}
+.chksum .count{flex:1}
+.past details{background:var(--paper);border:1px solid var(--line);margin-bottom:10px}
+.past summary{cursor:pointer;padding:12px 14px;display:flex;gap:14px;flex-wrap:wrap;align-items:center;list-style:none}
+.past summary::-webkit-details-marker{display:none}
+.past summary b{font:600 15px var(--head);text-transform:uppercase;letter-spacing:.03em}
+.past summary .count{margin-left:auto}
+.past .inner{padding:0 14px 14px}
+.printhead{display:none}
+@media print{
+  header.top,nav.tabs,#chkTools,#chkSaveBar,.past,#v-check .sechead,.hint,#toast,.chkbar,#chkTable .admin-only{display:none!important}
+  #chkTable td,#chkTable th{padding:9px 10px}
+  body{background:#fff;color:#000}
+  .printhead{display:block;margin-bottom:12px}
+  .printhead h1{font-size:22px}
+  main{padding:0}
+  table{border:1px solid #000}
+  th{background:#eee!important;color:#000!important}
+  #chkTable input{border:0;border-bottom:1px solid #000;width:90px}
+  .view:not(#v-check){display:none!important}
+}
+</style>
+<section class="view" id="v-check" hidden>
+  <div class="printhead"><h1>Mian — Stock count sheet</h1><p id="printAsOf"></p></div>
+  <div class="sechead"><h2>Monthly stock check</h2><span class="sp"></span>
+    <span id="chkTools"><button class="btn ghost" type="button" id="chkPrint">Print count sheet</button> <button class="btn" type="button" id="chkCsv">Export CSV</button></span></div>
+  <div class="panel y chkbar">
+    <div><label class="lbl" for="chkDate">Stock as of (end of day)</label><input id="chkDate" type="date"></div>
+    <label class="tog"><input type="checkbox" id="chkZero"> Show products with 0 in system</label>
+    <div class="grow"><label class="lbl" for="chkNote">Note (optional)</label><input id="chkNote" maxlength="200" placeholder="e.g. November count by Ali"></div>
+  </div>
+  <p class="hint" style="margin:-8px 0 14px">Count each product in the yard and type it in <b>Counted</b>. Your counts are kept on this device until you save. Saving keeps a record only — it does not change stock.</p>
+  <div id="chkBody"></div>
+  <div class="chksum" id="chkSaveBar"><span class="count" id="chkSummary"></span><button class="btn y" type="button" id="chkSave">Save this check</button></div>
+
+  <div class="sechead"><h2>Past checks</h2><span class="sp"></span><span class="count" id="chkPastCount"></span></div>
+  <div class="past" id="chkPast"></div>
 </section>
 
 <!-- ================= MONTHLY ================= -->
@@ -782,7 +832,7 @@ function renderProducts() {
 }
 
 function renderAll() {
-  fillSelects(); fillHeadSelects(); renderStock(); previewRows(); fillBatchFilter(); renderLog(); renderMonthly(); renderExpenses(); renderMargins(); renderKhaata(); renderProducts();
+  fillSelects(); fillHeadSelects(); renderStock(); previewRows(); fillBatchFilter(); renderLog(); renderMonthly(); renderExpenses(); renderMargins(); renderKhaata(); renderProducts(); renderCheck();
   // refresh product lists inside sale rows if a product was added
   document.querySelectorAll('#rows select').forEach(sel => {
     if (sel.options.length - 1 !== S.products.length && document.activeElement !== sel) {
@@ -816,8 +866,8 @@ $('#menuSettings').addEventListener('click', () => { closeMenu(); if (location.h
 $('#menuLogout').addEventListener('click', () => { closeMenu(); $('#logout').click(); });
 
 // ---------- routing ----------
-const TABS = ['stock', 'sale', 'log', 'monthly', 'expenses', 'margins', 'khaata', 'products', 'settings'];
-const SALES_TABS = ['stock', 'sale', 'log'];
+const TABS = ['stock', 'sale', 'log', 'check', 'monthly', 'expenses', 'margins', 'khaata', 'products', 'settings'];
+const SALES_TABS = ['stock', 'sale', 'log', 'check'];
 let role = null;
 const isAdmin = () => role === 'admin';
 function route() {
@@ -838,7 +888,7 @@ function setRole(r) {
   $('#roleBadge').title = r === 'admin' ? 'Admin menu' : '';
   closeMenu();
 }
-function showApp(r) { setRole(r); $('#login').hidden = true; $('#app').hidden = false; route(); load(); if (location.hash === '#settings' && r === 'admin') loadSettings(); }
+function showApp(r) { setRole(r); $('#login').hidden = true; $('#app').hidden = false; route(); load(); if (location.hash === '#settings' && r === 'admin') loadSettings(); if (location.hash === '#check') loadChecks(); }
 
 $('#loginForm').addEventListener('submit', e => {
   e.preventDefault(); $('#loginErr').textContent = '';
@@ -1182,6 +1232,109 @@ $('#totpOff').addEventListener('click', e => setAction(e.currentTarget, {action:
 $('#signOutAll').addEventListener('click', e => { if (confirmed(e.currentTarget)) setAction(e.currentTarget, {action: 'signOutAll'}, 'All other devices are signed out'); });
 addEventListener('hashchange', () => { if (location.hash === '#settings' && isAdmin()) loadSettings(); });
 
+
+// ---------- STOCK CHECK ----------
+let chkCounts = {}, chkPastList = [];
+const chkKey = d => 'yl-check-' + d;
+function chkLoadDraft(d) { try { chkCounts = JSON.parse(localStorage.getItem(chkKey(d)) || '{}') || {}; } catch { chkCounts = {}; } }
+function chkSaveDraft(d) { try { localStorage.setItem(chkKey(d), JSON.stringify(chkCounts)); } catch {} }
+
+// What the app says was in the yard at the end of day `d`, per product.
+function stockAsOf(d) {
+  const m = new Map(S.products.map(p => [p.id, {id: p.id, name: p.name, qIn: 0, cIn: 0, qOut: 0, cOut: 0}]));
+  for (const b of S.batches) if (b.delivered_on <= d) { const r = m.get(b.product_id); if (r) { r.qIn += b.qty; r.cIn += b.total_cost; } }
+  for (const s of S.sales) if (dayOf(s.sold_at) <= d) {
+    const r = m.get(s.product_id); if (!r) continue;
+    r.qOut += s.qty;
+    for (const p of s.parts) r.cOut += p.q * (D.bmap.get(p.b)?.avg || 0);
+  }
+  return [...m.values()].map(r => ({id: r.id, name: r.name, system: r3(r.qIn - r.qOut), value: Math.max(0, Math.round((r.cIn - r.cOut) * 100) / 100)}))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+function chkRows() {
+  const d = $('#chkDate').value || today();
+  return stockAsOf(d).filter(r => $('#chkZero').checked || r.system > 0.0005 || (chkCounts[r.id] ?? '') !== '');
+}
+function chkDiffCell(r) {
+  const c = chkCounts[r.id];
+  if (c === undefined || c === '') return {txt: '', cls: ''};
+  const d = r3(+c - r.system);
+  return {txt: d === 0 ? '✓ 0' : (d > 0 ? '+' : '') + qn(d), cls: d < 0 ? 'short' : d > 0 ? 'extra' : 'ok'};
+}
+function renderCheck(force) {
+  if (!force && document.activeElement && document.activeElement.closest('#chkTable')) return; // don't disturb typing
+  if (!$('#chkDate').value) $('#chkDate').value = today();
+  const d = $('#chkDate').value;
+  $('#printAsOf').textContent = `Stock as of ${fmtD(d)} · printed ${fmtT(new Date().toISOString())}`;
+  const rows = chkRows();
+  $('#chkBody').innerHTML = !rows.length ? `<div class="empty"><b>Nothing in stock on ${fmtD(d)}</b>Tick “Show products with 0 in system” to list all products.</div>`
+    : `<div class="scroll"><table class="stack" id="chkTable"><thead><tr><th>Product</th><th class="r">In system</th><th class="r">Counted</th><th class="r">Difference</th><th class="r admin-only">Held in stock (Rs.)</th></tr></thead><tbody>
+      ${rows.map(r => { const df = chkDiffCell(r); return `<tr id="cr-${r.id}" class="${df.cls}"><td>${esc(r.name)}</td><td class="r money">${qn(r.system)}</td>
+        <td class="r"><input id="cc-${r.id}" data-pid="${r.id}" type="number" inputmode="decimal" step="any" min="0" value="${esc(chkCounts[r.id] ?? '')}" aria-label="Counted ${esc(r.name)}"></td>
+        <td class="r diff" id="cd-${r.id}">${df.txt}</td><td class="r money admin-only">${rs(r.value)}</td></tr>`; }).join('')}
+      </tbody><tfoot class="admin-only"><tr><td data-l="">Total</td><td></td><td></td><td></td><td class="r money" data-l="Held in stock">${rs(rows.reduce((a, r) => a + r.value, 0))}</td></tr></tfoot></table></div>`;
+  chkSummary();
+}
+function chkSummary() {
+  const rows = chkRows(), counted = rows.filter(r => (chkCounts[r.id] ?? '') !== '');
+  const short = counted.filter(r => +chkCounts[r.id] < r.system - 0.0005), extra = counted.filter(r => +chkCounts[r.id] > r.system + 0.0005);
+  $('#chkSummary').innerHTML = `Counted <b>${counted.length}</b> of ${rows.length} products · <span class="neg">${short.length} short</span> · <span class="pos">${extra.length} extra</span> · ${counted.length - short.length - extra.length} match`;
+}
+$('#chkDate').addEventListener('input', () => { chkLoadDraft($('#chkDate').value); renderCheck(true); });
+$('#chkZero').addEventListener('input', () => renderCheck(true));
+$('#chkBody').addEventListener('input', e => {
+  const pid = e.target.dataset.pid; if (!pid) return;
+  chkCounts[pid] = e.target.value; chkSaveDraft($('#chkDate').value || today());
+  const r = stockAsOf($('#chkDate').value || today()).find(x => String(x.id) === pid); if (!r) return;
+  const df = chkDiffCell(r); $('#cd-' + pid).textContent = df.txt; $('#cr-' + pid).className = df.cls;
+  chkSummary();
+});
+$('#chkBody').addEventListener('keydown', e => { // Enter moves to the next product
+  if (e.key !== 'Enter' || !e.target.dataset.pid) return; e.preventDefault();
+  const all = [...document.querySelectorAll('#chkTable input')], i = all.indexOf(e.target);
+  if (all[i + 1]) all[i + 1].focus(); else $('#chkSave').focus();
+});
+$('#chkPrint').addEventListener('click', () => window.print());
+$('#chkCsv').addEventListener('click', () => {
+  const d = $('#chkDate').value || today(), rows = chkRows();
+  download(`stock-check-${d}.csv`, csv([['Product', 'In system', 'Counted', 'Difference', ...(isAdmin() ? ['Held in stock (Rs)'] : [])],
+    ...rows.map(r => { const c = chkCounts[r.id]; return [r.name, r.system, c ?? '', c === undefined || c === '' ? '' : r3(+c - r.system), ...(isAdmin() ? [r.value.toFixed(2)] : [])]; })]));
+});
+$('#chkSave').addEventListener('click', () => act($('#chkSave'), async () => {
+  const d = $('#chkDate').value || today();
+  const rows = chkRows().filter(r => (chkCounts[r.id] ?? '') !== '').map(r => ({productId: r.id, name: r.name, system: r.system, counted: +chkCounts[r.id], value: r.value}));
+  if (!rows.length) throw new Error('Type at least one counted quantity first');
+  const r = await api('stock-checks', {method: 'POST', body: {asOf: d, note: $('#chkNote').value, rows}});
+  toast(`Stock check saved (${r.counted} products)`);
+  chkCounts = {}; try { localStorage.removeItem(chkKey(d)); } catch {}
+  $('#chkNote').value = ''; renderCheck(true); loadChecks();
+}));
+
+async function loadChecks() {
+  try { chkPastList = (await api('stock-checks')).checks; } catch { return; }
+  $('#chkPastCount').textContent = chkPastList.length + ' saved';
+  $('#chkPast').innerHTML = !chkPastList.length ? `<div class="empty"><b>No checks saved yet</b>Save your first monthly count above.</div>`
+    : chkPastList.map(c => {
+      const diffs = c.rows.filter(x => Math.abs(x.counted - x.system) > 0.0005);
+      const short = c.rows.filter(x => x.counted < x.system - 0.0005);
+      const shortVal = short.reduce((a, x) => a + (x.system ? (x.system - x.counted) * ((x.value || 0) / x.system) : 0), 0);
+      return `<details><summary><b>${fmtD(c.as_of)}</b><span>${c.rows.length} counted · ${diffs.length ? `<span class="neg">${diffs.length} differ</span>` : '<span class="pos">all match</span>'}</span>
+        ${isAdmin() && short.length ? `<span class="neg admin-only">short ≈ ${rs(shortVal)} at cost</span>` : ''}
+        <span class="count">saved ${esc(fmtT(c.created_at))} · ${esc(c.by_role)}</span></summary>
+        <div class="inner">${c.note ? `<p class="hint" style="margin:0 0 10px">${esc(c.note)}</p>` : ''}
+        <div class="scroll"><table class="stack"><thead><tr><th>Product</th><th class="r">In system</th><th class="r">Counted</th><th class="r">Difference</th></tr></thead><tbody>
+        ${c.rows.slice().sort((a, b) => Math.abs(b.counted - b.system) - Math.abs(a.counted - a.system)).map(x => { const df = r3(x.counted - x.system);
+          return `<tr><td>${esc(x.name)}</td><td class="r money">${qn(x.system)}</td><td class="r money">${qn(x.counted)}</td><td class="r money ${df < 0 ? 'neg' : df > 0 ? 'pos' : ''}">${df === 0 ? '0' : (df > 0 ? '+' : '') + qn(df)}</td></tr>`; }).join('')}
+        </tbody></table></div>
+        ${isAdmin() && isOpen(c.edit_until) ? `<button class="btn sm danger" style="margin-top:10px" data-act="delcheck" data-id="${c.id}">Delete this check</button>` : ''}</div></details>`;
+    }).join('');
+}
+document.addEventListener('click', e => {
+  const btn = e.target.closest('[data-act="delcheck"]'); if (!btn || !confirmed(btn)) return;
+  act(btn, async () => { await api('stock-checks?id=' + btn.dataset.id, {method: 'DELETE'}); toast('Stock check deleted'); loadChecks(); });
+});
+addEventListener('hashchange', () => { if (location.hash === '#check') { renderCheck(true); loadChecks(); } });
+
 // ---------- log-a-sale dialog (sell from one specific batch) ----------
 let dlgBatch = null;
 function openDlg(id) {
@@ -1205,6 +1358,7 @@ $('#dlgForm').addEventListener('submit', e => {
 // Refresh when coming back to the tab (another device may have added entries).
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('#app').hidden) load(); });
 
+try { chkLoadDraft(today()); } catch {}
 // On phones, tables stack into cards: give each cell its column name as a label.
 new MutationObserver(() => {
   for (const c of document.querySelectorAll('.stack tbody td:not([data-l])')) {
