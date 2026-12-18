@@ -72,17 +72,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS products_name_lower_idx ON products (lower(nam
 CREATE INDEX IF NOT EXISTS batches_product_idx ON batches(product_id);
 CREATE INDEX IF NOT EXISTS sales_sold_at_idx ON sales(sold_at DESC);
 
--- monthly physical stock counts (a record only; they never change stock)
-CREATE TABLE IF NOT EXISTS stock_checks (
-  id          SERIAL PRIMARY KEY,
-  as_of       DATE NOT NULL,
-  note        TEXT NOT NULL DEFAULT '',
-  by_role     TEXT NOT NULL,
-  rows        JSONB NOT NULL,
-  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-  edit_until  TIMESTAMPTZ NOT NULL DEFAULT now() + interval '24 hours'
-);
-
 -- settings changed from the app (passwords are stored hashed, never as text)
 CREATE TABLE IF NOT EXISTS settings (
   key         TEXT PRIMARY KEY,
