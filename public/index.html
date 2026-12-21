@@ -673,7 +673,10 @@ function previewRows() {
 // ---------- SALES LOG ----------
 function logFiltered() {
   const d = $('#fDate').value, p = +$('#fProd').value, b = +$('#fBatch').value;
-  return S.sales.filter(s => (!d || dayOf(s.sold_at) === d) && (!p || s.product_id === p) && (!b || s.parts.some(x => x.b === b)));
+  // Newest time first; sales saved at the same time keep the order they were entered in
+  // (top to bottom, like the register).
+  return S.sales.filter(s => (!d || dayOf(s.sold_at) === d) && (!p || s.product_id === p) && (!b || s.parts.some(x => x.b === b)))
+    .sort((x, y) => y.sold_at.localeCompare(x.sold_at) || x.id - y.id);
 }
 
 function fillBatchFilter() {
