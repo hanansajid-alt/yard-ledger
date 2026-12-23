@@ -180,6 +180,7 @@ nav.tabs a[aria-current]{color:var(--ink);border-bottom-color:var(--yellow)}
   </div>
 
   <div class="sechead"><h2>Active batches</h2><span class="sp"></span><span class="count" id="activeCount"></span></div>
+  <div id="shortNote"></div>
   <div id="active"></div>
   <div class="sechead"><h2>Sold-out batches</h2><span class="sp"></span><span class="count" id="closedCount"></span></div>
   <div id="closed"></div>
@@ -192,6 +193,8 @@ nav.tabs a[aria-current]{color:var(--ink);border-bottom-color:var(--yellow)}
 .srow .x:hover{color:var(--red);border-color:var(--red);background:transparent}
 .srow .info{grid-column:1/-1;font:12px var(--mono);color:var(--muted);margin-top:-4px}
 .srow .info.bad{color:var(--red)}
+.shortnote{border:2px solid var(--red);background:#fff1f1;padding:10px 14px;margin:0 0 14px;border-radius:6px}.shortnote ul{margin:6px 0 6px 18px}.shortnote small{color:var(--muted)}
+.neg{color:var(--red);font-weight:700}
 .daynav{display:flex;gap:6px;align-items:center}.daynav input{flex:1;min-width:0}.daynav .btn{height:44px;padding:0 12px}
 .srow .info.warn{color:#b45309;font-weight:600;white-space:pre-line}
 .srow .lbl{display:none}
@@ -538,7 +541,7 @@ let LOCK_H = 24, clockSkew = 0;
 const msLeft = until => Date.parse(until) - (Date.now() + clockSkew);
 const isOpen = until => !!until && msLeft(until) > 0;
 const leftText = until => { const m = Math.max(0, Math.floor(msLeft(until) / 60000)); return m >= 1440 ? `${Math.floor(m / 1440)}d ${Math.floor(m % 1440 / 60)}h left` : m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m left` : `${m}m left`; };
-let D = {pmap: new Map(), bmap: new Map(), list: []};
+let D = {pmap: new Map(), bmap: new Map(), list: [], short: new Map()};
 const ui = {logPage: 0, showAllClosed: false};
 
 function derive() {
@@ -553,7 +556,13 @@ function derive() {
     b.closed = b.rem <= 0.0005;
     b.pname = pmap.get(b.product_id)?.name || '—';
   }
-  D = {pmap, bmap, list: [...bmap.values()]};
+  // Units sold without stock (admin "save anyway"): not yet placed in any batch.
+  const short = new Map();
+  for (const s of S.sales) {
+    const miss = r3(s.qty - (s.parts || []).reduce((a, p) => a + p.q, 0));
+    if (miss > 0.0005) short.set(s.product_id, r3((short.get(s.product_id) || 0) + miss));
+  }
+  D = {pmap, bmap, list: [...bmap.values()], short};
 }
 
 async function load() {
@@ -584,7 +593,7 @@ function fifo(productId, qty, taken = new Map()) {
     const q = r3(Math.min(avail, left)); parts.push({b: b.id, q}); left = r3(left - q);
   }
   const stock = r3(bs.reduce((s, b) => s + Math.max(0, b.rem - (taken.get(b.id) || 0)), 0));
-  return {parts, short: left > 0.0005, stock};
+  return {parts, short: left > 0.0005, stock, missing: r3(left)};
 }
 
 // ---------- product selects ----------
@@ -626,6 +635,8 @@ function renderStock() {
   const active = D.list.filter(b => !b.closed && inMonth(b)).sort(byDate);
   const closed = D.list.filter(b => b.closed && inMonth(b)).sort(byDate);
   $('#activeCount').textContent = active.length + ' in stock';
+  const sh = [...D.short].map(([pid, q]) => `<li><b>${esc(D.pmap.get(pid)?.name || '—')}</b>: ${qn(q)} sold without stock (stock is minus ${qn(q)})</li>`);
+  $('#shortNote').innerHTML = sh.length ? `<div class="shortnote"><b>⚠ Stock is minus</b><ul>${sh.join('')}</ul><small>Log the delivery for these products. Those units are then taken from it automatically.</small></div>` : '';
   $('#closedCount').textContent = closed.length + ' closed';
   $('#active').innerHTML = active.length ? `<div class="cards">${active.map(card).join('')}</div>`
     : `<div class="empty"><b>No active batches${m ? ' this month' : ''}</b>Log a delivery above to add stock.</div>`;
@@ -684,7 +695,13 @@ function previewRows() {
     if (!pid) { el.textContent = ''; el.className = 'info'; return; }
     const f = fifo(pid, q > 0 ? q : 0, taken);
     if (!(q > 0)) { el.textContent = `${qn(f.stock)} in stock`; el.className = 'info'; return; }
-    if (f.short) { el.textContent = `Only ${qn(f.stock)} in stock`; el.className = 'info bad'; return; }
+    if (f.short) {
+      f.parts.forEach(p => taken.set(p.b, r3((taken.get(p.b) || 0) + p.q)));
+      el.textContent = isAdmin()
+        ? `⚠ Only ${qn(f.stock)} in stock — ${qn(f.missing)} short. You can still save: stock shows minus until you log a delivery.`
+        : `Only ${qn(f.stock)} in stock`;
+      el.className = isAdmin() ? 'info warn' : 'info bad'; return;
+    }
     f.parts.forEach(p => taken.set(p.b, r3((taken.get(p.b) || 0) + p.q)));
     const unit = +r.a > 0 ? ` · Rs. ${(+r.a / q).toLocaleString('en-US', {maximumFractionDigits: 2})}/unit` : '';
     const warn = rateWarning(pid, q, +r.a);
@@ -728,7 +745,7 @@ function renderLog() {
     ? `<div class="empty"><b>No sales${filtered ? ' match these filters' : ' yet'}</b>${filtered ? 'Try another date or product.' : 'Record a sale to see it here.'}</div>`
     : `<div class="scroll tablewrap"><table class="stack"><thead><tr><th>Date</th><th>Product</th><th>Batches</th><th class="r">Qty sold</th><th class="r">Total received</th>${isAdmin() ? '<th class="r">Admin</th>' : ''}</tr></thead><tbody>
       ${slice.map(s => `<tr><td>${fmtT(s.sold_at)}</td><td>${esc(D.pmap.get(s.product_id)?.name || '—')}</td>
-        <td>${s.parts.map(p => 'Batch #' + p.b).join(', ')}</td><td class="r money">${qn(s.qty)}</td><td class="r money">${rs(s.amount)}</td>
+        <td>${s.parts.map(p => 'Batch #' + p.b).join(', ')}${(m => m > 0.0005 ? `<span class="neg">${s.parts.length ? ' + ' : ''}${qn(m)} without stock</span>` : '')(r3(s.qty - s.parts.reduce((a, p) => a + p.q, 0)))}</td><td class="r money">${qn(s.qty)}</td><td class="r money">${rs(s.amount)}</td>
         ${isAdmin() ? `<td class="r">${isOpen(s.edit_until)
           ? `<div class="acts"><button class="btn sm ghost" data-act="editsale" data-id="${s.id}">Edit</button><button class="btn sm danger" data-act="delsale" data-id="${s.id}" title="Delete this sale and return the units to stock">Delete</button></div><small class="count">${leftText(s.edit_until)}</small>`
           : `<span class="lock" title="Edit time has ended — can't be changed">Locked</span>`}</td>` : ''}</tr>`).join('')}
@@ -892,7 +909,7 @@ $('#intake').addEventListener('submit', e => {
   e.preventDefault();
   act(e.submitter, async () => {
     const r = await api('batches', {method: 'POST', body: {productId: +$('#inProd').value, cost: $('#inCost').value, qty: $('#inQty').value, date: $('#inDate').value, note: $('#inNote').value, today: today()}});
-    toast(`Batch #${r.id} logged`);
+    toast(`Batch #${r.id} logged` + (r.settled ? ` · ${qn(r.settled)} units sold earlier without stock now taken from it` : ''));
     $('#inCost').value = ''; $('#inQty').value = ''; $('#inDate').value = ''; $('#inNote').value = ''; intakeAvg();
     await load();
   });
@@ -916,9 +933,13 @@ $('#saleForm').addEventListener('submit', e => {
     if (r.a === '' || +r.a < 0) return toast(`Row ${i + 1}: enter the total amount`, true);
   }
   const odd = items.map((r, i) => rateWarning(+r.p, +r.q, +r.a) ? i + 1 : 0).filter(Boolean);
-  if (odd.length && !confirmed($('#saleBtn'))) return toast(`Row ${odd.join(', ')}: rate looks unusual. Check it, then press again to save.`, true);
+  const taken = new Map(), shortRows = [];
+  items.forEach((r, i) => { const f = fifo(+r.p, +r.q, taken); f.parts.forEach(p => taken.set(p.b, r3((taken.get(p.b) || 0) + p.q))); if (f.short) shortRows.push(i + 1); });
+  if (shortRows.length && !isAdmin()) return toast(`Row ${shortRows.join(', ')}: not enough stock. Ask the admin to log the delivery first.`, true);
+  const why = [odd.length ? `Row ${odd.join(', ')}: rate looks unusual.` : '', shortRows.length ? `Row ${shortRows.join(', ')}: not enough stock — it will show minus.` : ''].filter(Boolean).join(' ');
+  if (why && !confirmed($('#saleBtn'))) return toast(why + ' Check it, then press again to save.', true);
   act($('#saleBtn'), async () => {
-    const r = await api('sales', {method: 'POST', body: {soldAt: localToIso($('#saleAt').value), items: items.map(r => ({productId: +r.p, qty: +r.q, amount: +r.a}))}});
+    const r = await api('sales', {method: 'POST', body: {soldAt: localToIso($('#saleAt').value), allowShort: shortRows.length > 0, items: items.map(r => ({productId: +r.p, qty: +r.q, amount: +r.a}))}});
     toast(`${r.ids.length} sale${r.ids.length > 1 ? 's' : ''} recorded`);
     rows = [{p: '', q: '', a: ''}]; $('#saleAt').value = '';
     await load(); renderRows();
@@ -1243,7 +1264,7 @@ function renderCheck() {
   $('#chkCount').textContent = rows.length + ' products';
   $('#chkBody').innerHTML = !rows.length ? `<div class="empty"><b>No products yet</b>Add products in the Products tab.</div>`
     : `<div class="scroll"><table class="stack" id="chkTable"><thead><tr><th>Product</th><th class="r">In shop now</th></tr></thead><tbody>
-      ${rows.map(r => `<tr><td>${esc(r.name)}</td><td class="r money">${qn(r3(r.q))}</td></tr>`).join('')}</tbody></table></div>`;
+      ${rows.map(r => `<tr><td>${esc(r.name)}</td><td class="r money${r3(r.q) < 0 ? ' neg' : ''}">${qn(r3(r.q))}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
 // ---------- log-a-sale dialog (sell from one specific batch) ----------

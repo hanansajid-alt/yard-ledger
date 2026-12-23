@@ -113,6 +113,36 @@ export async function query(text, params) {
   return getPool().query(text, params);
 }
 
+// Sales the admin saved with more units than were in stock keep the missing
+// units "unplaced" (no sale_parts for them). When stock arrives (a delivery, or a
+// deleted sale gives units back) this places them, oldest sale first, into the
+// oldest batches that have units left. Returns how many units were placed.
+export async function settleShort(c, productId) {
+  const short = await c.query(`
+    SELECT s.id, s.qty - COALESCE((SELECT SUM(qty) FROM sale_parts WHERE sale_id = s.id), 0) AS miss
+      FROM sales s WHERE s.product_id = $1
+       AND s.qty - COALESCE((SELECT SUM(qty) FROM sale_parts WHERE sale_id = s.id), 0) > 0.0005
+     ORDER BY s.sold_at ASC, s.id ASC`, [productId]);
+  if (!short.rowCount) return 0;
+  const bs = await c.query(`
+    SELECT b.id, b.qty - COALESCE((SELECT SUM(qty) FROM sale_parts WHERE batch_id = b.id), 0) AS rem
+      FROM batches b WHERE b.product_id = $1 ORDER BY b.delivered_on ASC, b.id ASC`, [productId]);
+  const avail = bs.rows.map(b => ({id: b.id, rem: Number(b.rem)})).filter(b => b.rem > 0.0005);
+  let placed = 0;
+  for (const s of short.rows) {
+    let left = Number(s.miss);
+    for (const b of avail) {
+      if (left <= 0.0005) break;
+      const take = Math.round(Math.min(left, b.rem) * 1000) / 1000;
+      if (take <= 0) continue;
+      await c.query(`INSERT INTO sale_parts(sale_id, batch_id, qty) VALUES ($1,$2,$3)
+                     ON CONFLICT (sale_id, batch_id) DO UPDATE SET qty = sale_parts.qty + EXCLUDED.qty`, [s.id, b.id, take]);
+      b.rem = Math.round((b.rem - take) * 1000) / 1000; left = Math.round((left - take) * 1000) / 1000; placed += take;
+    }
+  }
+  return Math.round(placed * 1000) / 1000;
+}
+
 // Run fn(client) inside a transaction.
 export async function tx(fn) {
   await ensureSchema();

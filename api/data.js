@@ -19,8 +19,9 @@ export default route({
          ORDER BY b.delivered_on DESC, b.id DESC`),
       query(`
         SELECT s.id, s.product_id, s.qty, s.amount, s.sold_at, s.created_at, s.edit_until,
-               json_agg(json_build_object('b', sp.batch_id, 'q', sp.qty) ORDER BY sp.batch_id) AS parts
-          FROM sales s JOIN sale_parts sp ON sp.sale_id = s.id
+               COALESCE(json_agg(json_build_object('b', sp.batch_id, 'q', sp.qty) ORDER BY sp.batch_id)
+                        FILTER (WHERE sp.batch_id IS NOT NULL), '[]') AS parts
+          FROM sales s LEFT JOIN sale_parts sp ON sp.sale_id = s.id
          GROUP BY s.id
          ORDER BY s.sold_at DESC, s.id DESC`),
       admin ? query(`SELECT id, name, created_at FROM expense_heads ORDER BY lower(name)`) : { rows: [] },

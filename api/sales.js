@@ -1,9 +1,11 @@
-import { route, query, tx, HttpError, intId, posNum, nonNeg, getQuery, needAdmin, LOCK_SQL, lockedMsg, lockHours } from './_lib.js';
+import { route, query, tx, HttpError, intId, posNum, nonNeg, getQuery, needAdmin, LOCK_SQL, lockedMsg, lockHours, settleShort } from './_lib.js';
 
 // Record one or more sales in a single transaction.
 // body: { soldAt?: ISO string, items: [{ productId, qty, amount, batchId? }] }
 // Without batchId a row draws from the oldest active batch first (FIFO),
 // spilling into the next one. With batchId it draws only from that batch.
+// allowShort (admin only): save even if stock is short. The missing units stay
+// unplaced and stock shows minus until a delivery for that product is logged.
 export default route({
   POST: async (req, res, body) => {
     const items = Array.isArray(body.items) ? body.items : [];
@@ -24,6 +26,7 @@ export default route({
       batchId: it.batchId ? intId(it.batchId, 'batch') : null,
     }));
 
+    const allowShort = body.allowShort === true && req.role === 'admin';
     const hours = await lockHours();
     const ids = await tx(async (c) => {
       // Lock every product in this sale (in id order, so two sales never wait on
@@ -44,7 +47,7 @@ export default route({
         const avail = b.rows.filter(x => x.rem > 0.0005);
         const total = avail.reduce((s, x) => s + x.rem, 0);
         if (row.batchId && !b.rowCount) throw new HttpError(404, `Row ${row.n}: batch not found for that product`);
-        if (total + 0.0005 < row.qty) {
+        if (total + 0.0005 < row.qty && !(allowShort && !row.batchId)) {
           const name = b.rows[0]?.name || 'this product';
           throw new HttpError(409, `Row ${row.n}: only ${+total.toFixed(3)} of ${name} in stock${row.batchId ? ' in that batch' : ''}`);
         }
@@ -106,7 +109,10 @@ export default route({
       const locked = found.rows.filter(r => !r.open).length;
       if (locked) throw new HttpError(409, locked === 1 && ids.length === 1 ? lockedMsg('sale')
         : `${locked} of these sales ${locked === 1 ? 'is' : 'are'} past the edit time and locked. Nothing was deleted.`);
+      const pids = await c.query(`SELECT DISTINCT product_id FROM sales WHERE id = ANY($1::int[])`, [ids]);
       const r = await c.query(`DELETE FROM sales WHERE id = ANY($1::int[])`, [ids]);
+      // Units that came back may cover sales saved without stock.
+      for (const p of pids.rows) await settleShort(c, p.product_id);
       return { ok: true, deleted: r.rowCount };
     });
   },

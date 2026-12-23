@@ -1,4 +1,4 @@
-import { route, query, HttpError, intId, posNum, nonNeg, getQuery, needAdmin, LOCK_SQL, lockedMsg, lockHours } from './_lib.js';
+import { route, query, tx, settleShort, HttpError, intId, posNum, nonNeg, getQuery, needAdmin, LOCK_SQL, lockedMsg, lockHours } from './_lib.js';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -14,10 +14,16 @@ export default route({
     if (!date) date = body.today && DATE_RE.test(body.today) ? body.today : new Date().toISOString().slice(0, 10);
     const p = await query(`SELECT 1 FROM products WHERE id = $1`, [productId]);
     if (!p.rowCount) throw new HttpError(404, 'Product not found');
-    const r = await query(
-      `INSERT INTO batches(product_id, total_cost, qty, delivered_on, note, edit_until) VALUES ($1,$2,$3,$4,$5, now() + make_interval(hours => $6)) RETURNING id`,
-      [productId, cost, qty, date, note, await lockHours()]);
-    return { id: r.rows[0].id };
+    const hours = await lockHours();
+    return tx(async c => {
+      await c.query(`SELECT id FROM products WHERE id = $1 FOR UPDATE`, [productId]);
+      const r = await c.query(
+        `INSERT INTO batches(product_id, total_cost, qty, delivered_on, note, edit_until) VALUES ($1,$2,$3,$4,$5, now() + make_interval(hours => $6)) RETURNING id`,
+        [productId, cost, qty, date, note, hours]);
+      // Sales saved earlier without stock now take their units from this delivery.
+      const settled = await settleShort(c, productId);
+      return { id: r.rows[0].id, settled };
+    });
   },
 
   // Delete a batch only if nothing has been sold from it yet.
