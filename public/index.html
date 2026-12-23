@@ -925,7 +925,9 @@ $('#saleForm').addEventListener('submit', e => {
   });
 });
 
-['#fDate', '#fBatch'].forEach(s => $(s).addEventListener('input', () => { ui.logPage = 0; renderLog(); }));
+$('#fDate').addEventListener('input', () => { ui.logPage = 0; renderLog(); });
+// Picking a batch shows ALL sales from that batch, so the day filter is cleared.
+$('#fBatch').addEventListener('input', () => { ui.logPage = 0; if ($('#fBatch').value) $('#fDate').value = ''; renderLog(); });
 // ◀ ▶ jump to the previous / next day that has sales.
 ['#dPrev', '#dNext'].forEach(id => $(id).addEventListener('click', () => {
   const days = saleDays(); if (!days.length) return;
