@@ -26,6 +26,23 @@ export default route({
     });
   },
 
+  // ADMIN: fix a delivery's total cost or note while it is still within its edit
+  // time. Units stay the same, so stock is not affected; margins use the new cost.
+  PATCH: async (req, res, body) => {
+    needAdmin(req);
+    const id = intId(body.id, 'batch');
+    const sets = [], vals = [id];
+    if (body.cost !== undefined) { vals.push(nonNeg(body.cost, 'Total batch cost')); sets.push(`total_cost = $${vals.length}`); }
+    if (body.note !== undefined) { vals.push(String(body.note || '').trim().replace(/\s+/g, ' ').slice(0, 120)); sets.push(`note = $${vals.length}`); }
+    if (!sets.length) throw new HttpError(400, 'Nothing to change');
+    const r = await query(`UPDATE batches SET ${sets.join(', ')} WHERE id = $1 AND ${LOCK_SQL} RETURNING id`, vals);
+    if (!r.rowCount) {
+      const e = await query(`SELECT 1 FROM batches WHERE id = $1`, [id]);
+      throw new HttpError(e.rowCount ? 409 : 404, e.rowCount ? lockedMsg('delivery') : 'Batch not found');
+    }
+    return { ok: true };
+  },
+
   // Delete a batch only if nothing has been sold from it yet.
   DELETE: async (req) => {
     needAdmin(req);
