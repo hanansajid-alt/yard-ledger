@@ -192,6 +192,7 @@ nav.tabs a[aria-current]{color:var(--ink);border-bottom-color:var(--yellow)}
 .srow .x:hover{color:var(--red);border-color:var(--red);background:transparent}
 .srow .info{grid-column:1/-1;font:12px var(--mono);color:var(--muted);margin-top:-4px}
 .srow .info.bad{color:var(--red)}
+.daynav{display:flex;gap:6px;align-items:center}.daynav input{flex:1;min-width:0}.daynav .btn{height:44px;padding:0 12px}
 .srow .info.warn{color:#b45309;font-weight:600;white-space:pre-line}
 .srow .lbl{display:none}
 .srow:first-of-type .lbl{display:block}
@@ -235,7 +236,7 @@ tfoot td{font-weight:600;border-top:2px solid var(--ink)}
 <section class="view" id="v-log" hidden>
   <div class="sechead"><h2>Sales log</h2><span class="sp"></span><button class="btn" id="logCsv">Export CSV</button></div>
   <div class="panel y grid">
-    <div><label class="lbl" for="fDate">Date</label><input id="fDate" type="date"></div>
+    <div><label class="lbl" for="fDate">Date</label><div class="daynav"><button type="button" class="btn ghost sm" id="dPrev" title="Previous day with sales" aria-label="Previous day">◀</button><input id="fDate" type="date"><button type="button" class="btn ghost sm" id="dNext" title="Next day with sales" aria-label="Next day">▶</button></div></div>
     <div><label class="lbl" for="fProd">Product</label><select id="fProd" class="prodsel" data-ph="All products"></select></div>
     <div><label class="lbl" for="fBatch">Batch</label><select id="fBatch" disabled><option value="">Select a product first</option></select></div>
   </div>
@@ -711,11 +712,16 @@ function fillBatchFilter() {
   if ([...sel.options].some(o => o.value === v)) sel.value = v;
 }
 
+// Days that have sales, newest first (for the ◀ ▶ buttons and the default day).
+function saleDays() { return [...new Set(S.sales.map(s => dayOf(s.sold_at)))].sort().reverse(); }
 function renderLog() {
+  // First time the log is shown, open it on the latest day that has sales.
+  if (!ui.logDayInit && S.sales.length) { ui.logDayInit = true; if (!$('#fDate').value) $('#fDate').value = saleDays()[0]; }
   const list = logFiltered();
-  const pages = Math.max(1, Math.ceil(list.length / PAGE));
+  const oneDay = !!$('#fDate').value; // a single day is shown whole, with no pages
+  const pages = oneDay ? 1 : Math.max(1, Math.ceil(list.length / PAGE));
   ui.logPage = Math.min(ui.logPage, pages - 1);
-  const slice = list.slice(ui.logPage * PAGE, ui.logPage * PAGE + PAGE);
+  const slice = oneDay ? list : list.slice(ui.logPage * PAGE, ui.logPage * PAGE + PAGE);
   const sumQ = list.reduce((s, x) => s + x.qty, 0), sumA = list.reduce((s, x) => s + x.amount, 0);
   const filtered = $('#fDate').value || $('#fProd').value;
   $('#logBody').innerHTML = !list.length
@@ -726,7 +732,7 @@ function renderLog() {
         ${isAdmin() ? `<td class="r">${isOpen(s.edit_until)
           ? `<div class="acts"><button class="btn sm ghost" data-act="editsale" data-id="${s.id}">Edit</button><button class="btn sm danger" data-act="delsale" data-id="${s.id}" title="Delete this sale and return the units to stock">Delete</button></div><small class="count">${leftText(s.edit_until)}</small>`
           : `<span class="lock" title="Edit time has ended — can't be changed">Locked</span>`}</td>` : ''}</tr>`).join('')}
-      </tbody>${filtered ? `<tfoot><tr><td data-l="Filtered total">Filtered total</td><td></td><td></td><td class="r money" data-l="Qty">${qn(sumQ)}</td><td class="r money" data-l="Received">${rs(sumA)}</td>${isAdmin() ? '<td></td>' : ''}</tr></tfoot>` : ''}</table></div>
+      </tbody>${filtered ? `<tfoot><tr><td data-l="Total">${oneDay ? `Total ${fmtD($('#fDate').value)} · ${list.length} sale${list.length === 1 ? '' : 's'}` : 'Filtered total'}</td><td></td><td></td><td class="r money" data-l="Qty">${qn(sumQ)}</td><td class="r money" data-l="Received">${rs(sumA)}</td>${isAdmin() ? '<td></td>' : ''}</tr></tfoot>` : ''}</table></div>
       ${isAdmin() && $('#fDate').value && !$('#fProd').value ? (() => {
         const open = list.filter(x => isOpen(x.edit_until)), locked = list.length - open.length, amt = open.reduce((a, x) => a + x.amount, 0);
         if (!open.length) return `<div class="dayfix locked"><span>All sales of ${fmtD($('#fDate').value)} are past their edit time and locked.</span></div>`;
@@ -734,9 +740,9 @@ function renderLog() {
           ? `Delete the ${open.length} sale${open.length > 1 ? 's' : ''} still within their edit time (${rs(amt)}). ${locked} older sale${locked > 1 ? 's are' : ' is'} locked and will stay.`
           : `Delete all ${list.length} sale${list.length > 1 ? 's' : ''} of this day (${rs(amt)}).`} Units go back to stock.</span><button class="btn sm danger" data-act="delday">${locked ? 'Delete unlocked sales' : 'Delete whole day'}</button></div>`;
       })() : ''}
-      <div class="pager"><button class="btn ghost sm" data-act="pg" data-d="-1" ${ui.logPage ? '' : 'disabled'}>← Prev</button>
+      ${oneDay ? '' : `<div class="pager"><button class="btn ghost sm" data-act="pg" data-d="-1" ${ui.logPage ? '' : 'disabled'}>← Prev</button>
       <span class="count">${list.length} sale${list.length === 1 ? '' : 's'} · page ${ui.logPage + 1} of ${pages}</span>
-      <button class="btn ghost sm" data-act="pg" data-d="1" ${ui.logPage < pages - 1 ? '' : 'disabled'}>Next →</button></div>`;
+      <button class="btn ghost sm" data-act="pg" data-d="1" ${ui.logPage < pages - 1 ? '' : 'disabled'}>Next →</button></div>`}`;
 }
 
 // ---------- MARGINS ----------
@@ -920,6 +926,14 @@ $('#saleForm').addEventListener('submit', e => {
 });
 
 ['#fDate', '#fBatch'].forEach(s => $(s).addEventListener('input', () => { ui.logPage = 0; renderLog(); }));
+// ◀ ▶ jump to the previous / next day that has sales.
+['#dPrev', '#dNext'].forEach(id => $(id).addEventListener('click', () => {
+  const days = saleDays(); if (!days.length) return;
+  const cur = $('#fDate').value || days[0];
+  const next = id === '#dPrev' ? days.find(d => d < cur) : [...days].reverse().find(d => d > cur);
+  if (!next) return toast(id === '#dPrev' ? 'No earlier sales' : 'No later sales');
+  $('#fDate').value = next; ui.logPage = 0; renderLog();
+}));
 $('#fProd').addEventListener('input', () => { ui.logPage = 0; $('#fBatch').value = ''; fillBatchFilter(); renderLog(); });
 $('#kProd').addEventListener('input', renderKhaata);
 
