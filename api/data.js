@@ -8,7 +8,7 @@ export default route({
     const [products, batches, sales, heads, expenses] = await Promise.all([
       query(`SELECT id, name, created_at FROM products ORDER BY lower(name)`),
       query(`
-        SELECT b.id, b.product_id, b.total_cost, b.qty, b.delivered_on, b.created_at, b.edit_until,
+        SELECT b.id, b.product_id, b.total_cost, b.qty, b.delivered_on, b.note, b.created_at, b.edit_until,
                COALESCE(u.used, 0) AS used, u.last_sale
           FROM batches b
           LEFT JOIN (

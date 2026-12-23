@@ -95,6 +95,9 @@ UPDATE expenses SET edit_until = created_at + interval '24 hours' WHERE edit_unt
 ALTER TABLE sales    ALTER COLUMN edit_until SET DEFAULT now() + interval '24 hours';
 ALTER TABLE batches  ALTER COLUMN edit_until SET DEFAULT now() + interval '24 hours';
 ALTER TABLE expenses ALTER COLUMN edit_until SET DEFAULT now() + interval '24 hours';
+
+-- optional note on a delivery (e.g. "return", "new stock")
+ALTER TABLE batches  ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '';
 `;
 
 let schemaReady;

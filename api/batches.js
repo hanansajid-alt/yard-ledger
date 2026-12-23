@@ -8,14 +8,15 @@ export default route({
     const productId = intId(body.productId, 'product');
     const cost = nonNeg(body.cost, 'Total batch cost');
     const qty = posNum(body.qty, 'Quantity');
+    const note = String(body.note || '').trim().replace(/\s+/g, ' ').slice(0, 120);
     let date = body.date;
     if (date && !DATE_RE.test(date)) throw new HttpError(400, 'Bad delivery date');
     if (!date) date = body.today && DATE_RE.test(body.today) ? body.today : new Date().toISOString().slice(0, 10);
     const p = await query(`SELECT 1 FROM products WHERE id = $1`, [productId]);
     if (!p.rowCount) throw new HttpError(404, 'Product not found');
     const r = await query(
-      `INSERT INTO batches(product_id, total_cost, qty, delivered_on, edit_until) VALUES ($1,$2,$3,$4, now() + make_interval(hours => $5)) RETURNING id`,
-      [productId, cost, qty, date, await lockHours()]);
+      `INSERT INTO batches(product_id, total_cost, qty, delivered_on, note, edit_until) VALUES ($1,$2,$3,$4,$5, now() + make_interval(hours => $6)) RETURNING id`,
+      [productId, cost, qty, date, note, await lockHours()]);
     return { id: r.rows[0].id };
   },
 
