@@ -192,6 +192,7 @@ nav.tabs a[aria-current]{color:var(--ink);border-bottom-color:var(--yellow)}
 .srow .x:hover{color:var(--red);border-color:var(--red);background:transparent}
 .srow .info{grid-column:1/-1;font:12px var(--mono);color:var(--muted);margin-top:-4px}
 .srow .info.bad{color:var(--red)}
+.srow .info.warn{color:#b45309;font-weight:600;white-space:pre-line}
 .srow .lbl{display:none}
 .srow:first-of-type .lbl{display:block}
 @media(max-width:640px){.srow{grid-template-columns:1fr 1fr 44px}.srow>div:first-child{grid-column:1/-1}.srow .lbl{display:block}}
@@ -653,6 +654,25 @@ function renderRows() {
   previewRows();
 }
 
+// Usual price per unit of a product: the middle value of its last 20 sales.
+// Needs at least 5 past sales; otherwise there is nothing to compare with.
+function usualRate(pid) {
+  const r = S.sales.filter(s => s.product_id === pid && s.qty > 0 && s.amount > 0)
+    .sort((a, b) => b.sold_at.localeCompare(a.sold_at)).slice(0, 20).map(s => s.amount / s.qty).sort((a, b) => a - b);
+  if (r.length < 5) return null;
+  const m = r.length >> 1;
+  return r.length % 2 ? r[m] : (r[m - 1] + r[m]) / 2;
+}
+// A rate more than 25% above or below the usual one is probably a typing mistake.
+function rateWarning(pid, q, a) {
+  if (!(q > 0) || !(a > 0)) return '';
+  const u = usualRate(pid); if (!u) return '';
+  const rate = a / q, ratio = rate / u;
+  if (ratio <= 1.25 && ratio >= 0.75) return '';
+  const f = v => 'Rs. ' + v.toLocaleString('en-US', {maximumFractionDigits: 2});
+  return `⚠ ${f(rate)}/unit — usually about ${f(u)}/unit. Check the quantity and amount.`;
+}
+
 // Show which batches each row will draw from, without touching the inputs.
 function previewRows() {
   const taken = new Map(); let total = 0;
@@ -666,8 +686,9 @@ function previewRows() {
     if (f.short) { el.textContent = `Only ${qn(f.stock)} in stock`; el.className = 'info bad'; return; }
     f.parts.forEach(p => taken.set(p.b, r3((taken.get(p.b) || 0) + p.q)));
     const unit = +r.a > 0 ? ` · Rs. ${(+r.a / q).toLocaleString('en-US', {maximumFractionDigits: 2})}/unit` : '';
-    el.textContent = 'From ' + f.parts.map(p => `Batch #${p.b} (${qn(p.q)})`).join(' → ') + unit;
-    el.className = 'info';
+    const warn = rateWarning(pid, q, +r.a);
+    el.textContent = 'From ' + f.parts.map(p => `Batch #${p.b} (${qn(p.q)})`).join(' → ') + unit + (warn ? '\n' + warn : '');
+    el.className = warn ? 'info warn' : 'info';
   });
   $('#saleTotal').textContent = total ? 'Total ' + rs(total) : '';
 }
@@ -888,6 +909,8 @@ $('#saleForm').addEventListener('submit', e => {
     if (!(+r.q > 0)) return toast(`Row ${i + 1}: enter a quantity`, true);
     if (r.a === '' || +r.a < 0) return toast(`Row ${i + 1}: enter the total amount`, true);
   }
+  const odd = items.map((r, i) => rateWarning(+r.p, +r.q, +r.a) ? i + 1 : 0).filter(Boolean);
+  if (odd.length && !confirmed($('#saleBtn'))) return toast(`Row ${odd.join(', ')}: rate looks unusual. Check it, then press again to save.`, true);
   act($('#saleBtn'), async () => {
     const r = await api('sales', {method: 'POST', body: {soldAt: localToIso($('#saleAt').value), items: items.map(r => ({productId: +r.p, qty: +r.q, amount: +r.a}))}});
     toast(`${r.ids.length} sale${r.ids.length > 1 ? 's' : ''} recorded`);
