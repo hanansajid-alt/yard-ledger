@@ -542,7 +542,34 @@ let LOCK_H = 24, clockSkew = 0;
 const msLeft = until => Date.parse(until) - (Date.now() + clockSkew);
 const isOpen = until => !!until && msLeft(until) > 0;
 const leftText = until => { const m = Math.max(0, Math.floor(msLeft(until) / 60000)); return m >= 1440 ? `${Math.floor(m / 1440)}d ${Math.floor(m % 1440 / 60)}h left` : m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m left` : `${m}m left`; };
-let D = {pmap: new Map(), bmap: new Map(), list: [], short: new Map()};
+let D = {pmap: new Map(), bmap: new Map(), list: [], short: new Map(), saleCost: new Map()};
+
+// Cost of each sale at the product's AVERAGE purchase price (moving average):
+// every delivery mixes into one pool, and a sale takes units out at the pool's
+// average cost at that moment. Used for profit, so a product bought at different
+// rates (e.g. two kinds of bajri under one name) doesn't swing between loss and gain.
+// Stock counts still come from batches; only the profit figure uses this.
+const evTime = s => ymd(new Date(s.sold_at)) + 'T' + new Date(s.sold_at).toTimeString().slice(0, 8);
+function avgCosts() {
+  const cost = new Map(), ev = new Map();
+  const add = (pid, e) => { if (!ev.has(pid)) ev.set(pid, []); ev.get(pid).push(e); };
+  for (const b of S.batches) add(b.product_id, {t: b.delivered_on + 'T00:00', k: 0, id: b.id, b});
+  for (const x of S.sales) add(x.product_id, {t: evTime(x), k: 1, id: x.id, s: x});
+  for (const list of ev.values()) {
+    list.sort((a, b) => a.t.localeCompare(b.t) || a.k - b.k || a.id - b.id);
+    let q = 0, v = 0, avg = 0;
+    for (const e of list) {
+      if (e.b) {
+        if (q <= 0.0005) { q += e.b.qty; avg = e.b.total_cost / e.b.qty; v = Math.max(q, 0) * avg; }
+        else { q += e.b.qty; v += e.b.total_cost; avg = v / q; }
+      } else {
+        cost.set(e.s.id, e.s.qty * avg);
+        q -= e.s.qty; v = Math.max(q, 0) * avg;
+      }
+    }
+  }
+  return cost;
+}
 const ui = {logPage: 0, showAllClosed: false};
 
 function derive() {
@@ -563,7 +590,7 @@ function derive() {
     const miss = r3(s.qty - (s.parts || []).reduce((a, p) => a + p.q, 0));
     if (miss > 0.0005) short.set(s.product_id, r3((short.get(s.product_id) || 0) + miss));
   }
-  D = {pmap, bmap, list: [...bmap.values()], short};
+  D = {pmap, bmap, list: [...bmap.values()], short, saleCost: avgCosts()};
 }
 
 async function load() {
@@ -743,7 +770,7 @@ function renderLog() {
   const sumQ = list.reduce((s, x) => s + x.qty, 0), sumA = list.reduce((s, x) => s + x.amount, 0);
   // Profit = what was received − what those units cost (each batch's average cost per unit).
   // Units sold without stock have no cost yet, so their sales are left out until stock arrives.
-  const costOf = x => x.parts.reduce((c, p) => c + p.q * (D.bmap.get(p.b)?.avg || 0), 0);
+  const costOf = x => D.saleCost.get(x.id) || 0;
   const placed = x => r3(x.qty - x.parts.reduce((a, p) => a + p.q, 0)) <= 0.0005;
   const pl = list.filter(placed), noCost = list.length - pl.length;
   const profit = pl.reduce((a, x) => a + x.amount - costOf(x), 0);
@@ -801,7 +828,7 @@ function khaataRows(pid) {
   let qty = 0, held = 0;
   return ev.map(e => {
     if (e.b) { qty += e.b.qty; held += e.b.total_cost; return {date: e.b.delivered_on, buy: e.b.qty, amt: e.b.total_cost, qty, held, note: 'Batch #' + e.b.id + (e.b.note ? ' · ' + esc(e.b.note) : '')}; }
-    const out = e.s.parts.reduce((c, p) => c + p.q * (D.bmap.get(p.b)?.avg || 0), 0);
+    const out = D.saleCost.get(e.s.id) || 0;
     qty -= e.s.qty; held -= out;
     return {date: dayOf(e.s.sold_at), sell: e.s.qty, amt: e.s.amount, qty: r3(qty), held: Math.abs(held) < 0.005 ? 0 : held};
   });
@@ -1048,7 +1075,7 @@ function monthDays(m) {
     // Gross profit: sale amount − cost of the units sold (batch average cost).
     // A sale saved without stock has no cost yet, so it waits until stock arrives.
     if (r3(s.qty - s.parts.reduce((a, p) => a + p.q, 0)) > 0.0005) r.noCost++;
-    else r.gp += s.amount - s.parts.reduce((c, p) => c + p.q * (D.bmap.get(p.b)?.avg || 0), 0);
+    else r.gp += s.amount - (D.saleCost.get(s.id) || 0);
   }
   for (const b of S.batches) { const r = days.get(b.delivered_on); if (r) r.stock += b.total_cost; }
   for (const e of S.expenses) { const r = days.get(e.spent_on); if (r) r.exp += e.amount; }
@@ -1090,7 +1117,7 @@ function renderMonthly() {
         <dt>− Other expenses</dt><dd>${rs(tot.exp)}</dd>
         <dt class="eq">= Net profit</dt><dd class="eq ${net >= 0 ? 'pos' : 'neg'}">${rs(net)}</dd>
       </dl>
-      <p class="verdict">Profit on sales = what customers paid − what those same items cost you (each batch's average cost). Stock still lying in the shop is not counted as spending here.${tot.noCost ? ` ${tot.noCost} sale${tot.noCost > 1 ? 's were' : ' was'} saved without stock and ${tot.noCost > 1 ? 'are' : 'is'} not in the profit yet.` : ''}</p>
+      <p class="verdict">Profit on sales = what customers paid − what those same items cost you (the product's average purchase price). Stock still lying in the shop is not counted as spending here.${tot.noCost ? ` ${tot.noCost} sale${tot.noCost > 1 ? 's were' : ' was'} saved without stock and ${tot.noCost > 1 ? 'are' : 'is'} not in the profit yet.` : ''}</p>
     </div>
 
     <div class="result">
