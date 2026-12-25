@@ -1029,6 +1029,10 @@ const shiftMonth = (m, d) => { const [y, mo] = m.split('-').map(Number); const t
 const headName = id => S.expenseHeads.find(h => h.id === id)?.name || '—';
 
 // Totals for every day of a month: sales in, stock bought, other expenses.
+// Amount of this month's sales saved without stock (their cost isn't known yet).
+function noCostAmt(m) {
+  return S.sales.filter(s => dayOf(s.sold_at).startsWith(m) && r3(s.qty - s.parts.reduce((a, p) => a + p.q, 0)) > 0.0005).reduce((a, s) => a + s.amount, 0);
+}
 function monthDays(m) {
   const [y, mo] = m.split('-').map(Number);
   let last = new Date(y, mo, 0).getDate();
@@ -1036,8 +1040,15 @@ function monthDays(m) {
   if (m === t.slice(0, 7)) last = +t.slice(8, 10);
   if (m > t.slice(0, 7)) last = 0;
   const days = new Map();
-  for (let d = 1; d <= last; d++) days.set(`${m}-${pad(d)}`, {sales: 0, n: 0, stock: 0, exp: 0});
-  for (const s of S.sales) { const r = days.get(dayOf(s.sold_at)); if (r) { r.sales += s.amount; r.n++; } }
+  for (let d = 1; d <= last; d++) days.set(`${m}-${pad(d)}`, {sales: 0, n: 0, stock: 0, exp: 0, gp: 0, noCost: 0});
+  for (const s of S.sales) {
+    const r = days.get(dayOf(s.sold_at)); if (!r) continue;
+    r.sales += s.amount; r.n++;
+    // Gross profit: sale amount − cost of the units sold (batch average cost).
+    // A sale saved without stock has no cost yet, so it waits until stock arrives.
+    if (r3(s.qty - s.parts.reduce((a, p) => a + p.q, 0)) > 0.0005) r.noCost++;
+    else r.gp += s.amount - s.parts.reduce((c, p) => c + p.q * (D.bmap.get(p.b)?.avg || 0), 0);
+  }
   for (const b of S.batches) { const r = days.get(b.delivered_on); if (r) r.stock += b.total_cost; }
   for (const e of S.expenses) { const r = days.get(e.spent_on); if (r) r.exp += e.amount; }
   return [...days].map(([date, r]) => ({date, ...r, spend: r.stock + r.exp, diff: r.sales - r.stock - r.exp}));
@@ -1047,7 +1058,8 @@ function renderMonthly() {
   const inp = $('#monMonth'); if (!inp.value) inp.value = thisMonth();
   const m = inp.value, days = monthDays(m), t = today();
   if (!days.length) { $('#monBody').innerHTML = `<div class="empty"><b>${monthName(m)} hasn't started yet</b>Pick this month or an earlier one.</div>`; return; }
-  const tot = days.reduce((a, r) => ({sales: a.sales + r.sales, n: a.n + r.n, stock: a.stock + r.stock, exp: a.exp + r.exp}), {sales: 0, n: 0, stock: 0, exp: 0});
+  const tot = days.reduce((a, r) => ({sales: a.sales + r.sales, n: a.n + r.n, stock: a.stock + r.stock, exp: a.exp + r.exp, gp: a.gp + r.gp, noCost: a.noCost + r.noCost}), {sales: 0, n: 0, stock: 0, exp: 0, gp: 0, noCost: 0});
+  const net = tot.gp - tot.exp, noc = tot.noCost ? noCostAmt(m) : 0;
   const spend = tot.stock + tot.exp, diff = tot.sales - spend;
   const salesDays = days.filter(r => r.n).length;
   const sign = v => `<span class="${v >= 0 ? 'pos' : 'neg'}">${rs(v)}</span>`;
@@ -1059,14 +1071,26 @@ function renderMonthly() {
   const maxT = Math.max(1, ...types.map(x => x.amt));
 
   $('#monBody').innerHTML = `
-    <div class="scroll"><table class="stack"><thead><tr><th>Date</th><th class="r">Sales (Rs.)</th><th class="r">Stock bought</th><th class="r">Other expenses</th><th class="r">Total spending</th><th class="r">Difference</th></tr></thead><tbody>
+    <div class="scroll"><table class="stack"><thead><tr><th>Date</th><th class="r">Sales (Rs.)</th><th class="r">Stock bought</th><th class="r">Other expenses</th><th class="r">Total spending</th><th class="r">Difference</th><th class="r">Profit on sales</th></tr></thead><tbody>
     ${days.map(r => { const dt = new Date(r.date + 'T12:00'); const z = !r.sales && !r.spend;
       return `<tr class="${z ? 'zero' : ''} ${r.date === t ? 'today' : ''}"><td>${pad(dt.getDate())} ${MONTHS[dt.getMonth()].slice(0, 3)} <small class="count">${WD[dt.getDay()]}</small></td>
       <td class="r money">${r.sales ? rs(r.sales) : '—'}${r.n ? ` <small class="count">(${r.n})</small>` : ''}</td>
       <td class="r money">${r.stock ? rs(r.stock) : '—'}</td><td class="r money">${r.exp ? rs(r.exp) : '—'}</td>
-      <td class="r money">${r.spend ? rs(r.spend) : '—'}</td><td class="r money">${z ? '—' : sign(r.diff)}</td></tr>`; }).join('')}
+      <td class="r money">${r.spend ? rs(r.spend) : '—'}</td><td class="r money">${z ? '—' : sign(r.diff)}</td><td class="r money">${r.n ? sign(r.gp) : '—'}</td></tr>`; }).join('')}
     </tbody><tfoot><tr><td data-l="">Month total</td><td class="r money" data-l="Sales">${rs(tot.sales)}</td><td class="r money" data-l="Stock bought">${rs(tot.stock)}</td>
-      <td class="r money" data-l="Other expenses">${rs(tot.exp)}</td><td class="r money" data-l="Total spending">${rs(spend)}</td><td class="r money" data-l="Difference">${sign(diff)}</td></tr></tfoot></table></div>
+      <td class="r money" data-l="Other expenses">${rs(tot.exp)}</td><td class="r money" data-l="Total spending">${rs(spend)}</td><td class="r money" data-l="Difference">${sign(diff)}</td><td class="r money" data-l="Profit on sales">${sign(tot.gp)}</td></tr></tfoot></table></div>
+
+    <div class="result">
+      <h2>${monthName(m)} profit${m === t.slice(0, 7) ? ' (so far)' : ''}</h2>
+      <dl class="sum">
+        <dt>Total sales</dt><dd>${rs(tot.sales - noc)}</dd>
+        <dt>− Cost of the items sold</dt><dd>${rs(tot.sales - noc - tot.gp)}</dd>
+        <dt class="eq">= Profit on sales</dt><dd class="eq ${tot.gp >= 0 ? 'pos' : 'neg'}">${rs(tot.gp)}</dd>
+        <dt>− Other expenses</dt><dd>${rs(tot.exp)}</dd>
+        <dt class="eq">= Net profit</dt><dd class="eq ${net >= 0 ? 'pos' : 'neg'}">${rs(net)}</dd>
+      </dl>
+      <p class="verdict">Profit on sales = what customers paid − what those same items cost you (each batch's average cost). Stock still lying in the shop is not counted as spending here.${tot.noCost ? ` ${tot.noCost} sale${tot.noCost > 1 ? 's were' : ' was'} saved without stock and ${tot.noCost > 1 ? 'are' : 'is'} not in the profit yet.` : ''}</p>
+    </div>
 
     <div class="result">
       <h2>${monthName(m)} result${m === t.slice(0, 7) ? ' (so far)' : ''}</h2>
