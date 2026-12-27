@@ -446,3 +446,35 @@ export function intId(v, label = 'id') {
   if (!Number.isInteger(n) || n <= 0) throw new HttpError(400, `Bad ${label}`);
   return n;
 }
+
+
+// ---------- password rules (shared) ----------
+export function checkNewPassword(pw) {
+  const p = String(pw || '');
+  if (p.length < 8) throw new HttpError(400, 'Use at least 8 characters');
+  if (p.length > 200) throw new HttpError(400, 'Password is too long');
+  if (!/[a-zA-Z]/.test(p) || !/\d/.test(p)) throw new HttpError(400, 'Use both letters and numbers');
+  return p;
+}
+
+// ---------- admin password reset by email ----------
+// The admin's recovery email is kept in settings. Emails go out through Resend
+// (resend.com); its API key lives only in Vercel as RESEND_API_KEY.
+export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const maskEmail = e => { const [u, d] = String(e).split('@'); return u.slice(0, 2) + '•••@' + d; };
+export const emailReady = () => !!process.env.RESEND_API_KEY;
+export function codeHash(code) {
+  return crypto.createHash('sha256').update(String(code)).digest('hex');
+}
+export async function sendEmail(to, subject, text) {
+  if (!process.env.RESEND_API_KEY) throw new HttpError(503, 'Email sending is not set up yet (RESEND_API_KEY is missing in Vercel).');
+  const r = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from: process.env.RESET_FROM || 'Mian Ledger <onboarding@resend.dev>', to: [to], subject, text }),
+  });
+  if (!r.ok) {
+    let why = ''; try { why = (await r.json()).message || ''; } catch {}
+    throw new HttpError(502, 'The email could not be sent' + (why ? ': ' + why : '') + '. Check the Resend setup.');
+  }
+}

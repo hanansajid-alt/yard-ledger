@@ -4,22 +4,17 @@ import {
   isAdminPassword, roleForPassword, setPassword, turnOffSalesman, signOutEveryone, setSetting, getSettings,
   passwordInfo, lockHours, MIN_LOCK_HOURS, MAX_LOCK_HOURS,
   deleteSetting, newTotpSecret, checkTotp, totpUri, totpRec, envAdminFp,
+  checkNewPassword, EMAIL_RE, maskEmail, emailReady, sendEmail,
 } from './_lib.js';
 import QRCode from 'qrcode';
 
 const slow = () => new Promise(r => setTimeout(r, 700));
-function checkNew(pw) {
-  const p = String(pw || '');
-  if (p.length < 8) throw new HttpError(400, 'Use at least 8 characters');
-  if (p.length > 200) throw new HttpError(400, 'Password is too long');
-  if (!/[a-zA-Z]/.test(p) || !/\d/.test(p)) throw new HttpError(400, 'Use both letters and numbers');
-  return p;
-}
+const checkNew = checkNewPassword;
 
 async function state(req) {
   const s = await getSettings(true);
   const log = await query(`SELECT at, what FROM settings_log ORDER BY at DESC, id DESC LIMIT 20`);
-  return { ...passwordInfo(s), totpOn: !!totpRec(s), lockHours: await lockHours(), minLock: MIN_LOCK_HOURS, maxLock: MAX_LOCK_HOURS,
+  return { ...passwordInfo(s), totpOn: !!totpRec(s), recoveryEmail: s.recovery_email || '', emailReady: emailReady(), lockHours: await lockHours(), minLock: MIN_LOCK_HOURS, maxLock: MAX_LOCK_HOURS,
     verifiedUntil: await verifiedUntil(req), log: log.rows };
 }
 
@@ -81,6 +76,18 @@ export default route({
       if (!t) throw new HttpError(400, 'The authenticator app is not on');
       if (checkTotp(t.secret, body.code, -1) < 0) { await slow(); throw new HttpError(400, 'Wrong or expired code from the authenticator app'); }
       await deleteSetting('totp', 'Authenticator app turned off');
+    } else if (a === 'recoveryEmail') {
+      const email = String(body.email || '').trim().toLowerCase();
+      if (!email) await deleteSetting('recovery_email', 'Recovery email removed');
+      else {
+        if (!EMAIL_RE.test(email) || email.length > 200) throw new HttpError(400, 'That email address does not look right');
+        await setSetting('recovery_email', email, `Recovery email set to ${maskEmail(email)}`);
+      }
+    } else if (a === 'testEmail') {
+      const email = (await getSettings(true)).recovery_email;
+      if (!email) throw new HttpError(400, 'Save a recovery email first');
+      await sendEmail(email, 'Mian ledger: test email', 'This is a test. Password-reset codes for the Mian ledger admin will come to this address.');
+      const st = await state(req); st.testSent = maskEmail(email); return st;
     } else if (a === 'signOutAll') {
       await signOutEveryone('Everyone signed out');
     } else throw new HttpError(400, 'Unknown setting');

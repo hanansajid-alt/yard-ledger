@@ -66,6 +66,8 @@ input:focus,select:focus{outline:2px solid var(--yellow);outline-offset:0;border
 #login form{position:relative;width:min(100%,380px);background:var(--paper);border-top:5px solid var(--navy);padding:34px 26px 28px;box-shadow:0 18px 40px rgba(0,0,0,.12);overflow:hidden}
 #login .tape{position:absolute;top:24px;right:-38px;transform:rotate(38deg);background:var(--red);color:#fff;font:500 10px var(--mono);letter-spacing:.18em;padding:5px 44px;text-transform:uppercase}
 #login h1{font-size:26px;margin:6px 0 10px}
+.forgot{margin-top:14px;font-size:13px}.forgot a,#resetForm a{color:var(--muted)}
+#resetForm{display:block}#resetForm[hidden]{display:none}#resetForm input{margin-bottom:12px}
 .lbrand{display:flex;align-items:center;gap:12px;margin-bottom:18px;padding-bottom:16px;border-bottom:1px dashed var(--line)}
 .lbrand svg{width:48px;height:48px;flex:none}
 .lbrand span{display:flex;flex-direction:column}
@@ -85,6 +87,25 @@ input:focus,select:focus{outline:2px solid var(--yellow);outline-offset:0;border
     <input id="pw" type="password" autocomplete="current-password" required>
     <button class="btn y" id="loginBtn">Unlock ledger</button>
     <p id="loginErr" role="alert"></p>
+    <p class="forgot"><a href="#" id="forgotLink">Forgot admin password?</a></p>
+  </form>
+  <form id="resetForm" autocomplete="off" hidden>
+    <h1>Reset admin password</h1>
+    <p id="rsIntro">We'll email a 6-digit code to the admin's recovery email.</p>
+    <button class="btn y" type="button" id="rsSend">Email me a code</button>
+    <div id="rsStep2" hidden>
+      <label class="lbl" for="rsCode">Code from the email</label>
+      <input id="rsCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456">
+      <div id="rsTotpBox" hidden><label class="lbl" for="rsTotp">Code from your authenticator app</label><input id="rsTotp" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123 456"></div>
+      <label class="lbl" for="rsPw1">New admin password</label>
+      <input id="rsPw1" type="password" autocomplete="new-password" minlength="8">
+      <label class="lbl" for="rsPw2">Type it again</label>
+      <input id="rsPw2" type="password" autocomplete="new-password" minlength="8">
+      <button class="btn y" id="rsBtn">Set new password</button>
+      <p class="small"><a href="#" id="rsResend">Send a new code</a></p>
+    </div>
+    <p id="rsErr" role="alert"></p>
+    <p class="forgot"><a href="#" id="rsBack">← Back to sign-in</a></p>
   </form>
 </section>
 
@@ -448,6 +469,15 @@ tr.today td{box-shadow:inset 0 0 0 9999px color-mix(in srgb,var(--yellow) 14%,tr
         <p>How long after recording a sale, delivery or expense it can still be edited or deleted. A change applies to <b>new entries only</b>; entries already recorded keep their time.</p>
         <div class="hours"><div><label class="lbl" for="lockH">Hours</label><input id="lockH" type="number" inputmode="numeric" min="1" max="168" step="1" required></div><button class="btn">Save edit time</button></div>
         <div class="quick"><button class="btn sm ghost" type="button" data-h="12">12 h</button><button class="btn sm ghost" type="button" data-h="24">24 h</button><button class="btn sm ghost" type="button" data-h="48">48 h</button><button class="btn sm ghost" type="button" data-h="72">72 h</button></div>
+      </form>
+
+      <form class="panel" id="recForm" autocomplete="off">
+        <h2>Recovery email <span class="pill" id="recPill"></span></h2>
+        <p>If the admin password is forgotten, "Forgot admin password?" on the sign-in page emails a code here. Only the admin password can be reset this way; the admin can then change the salesman password.</p>
+        <p class="small" id="recStatus"></p>
+        <div class="f"><label class="lbl" for="recEmail">Email</label><input id="recEmail" type="email" autocomplete="email" placeholder="you@example.com"></div>
+        <button class="btn">Save email</button>
+        <button class="btn ghost" type="button" id="recTest" style="margin-left:6px">Send test email</button>
       </form>
 
       <div class="panel">
@@ -945,6 +975,37 @@ $('#loginForm').addEventListener('submit', e => {
     catch (err) { $('#loginErr').textContent = err.message; $('#pw').select(); }
   });
 });
+// ---------- forgot admin password (emailed code) ----------
+function resetMode(on) {
+  $('#loginForm').hidden = on; $('#resetForm').hidden = !on;
+  $('#rsErr').textContent = ''; $('#rsStep2').hidden = true; $('#rsSend').hidden = false;
+  $('#rsIntro').textContent = "We'll email a 6-digit code to the admin's recovery email.";
+}
+$('#forgotLink').addEventListener('click', e => { e.preventDefault(); resetMode(true); });
+$('#rsBack').addEventListener('click', e => { e.preventDefault(); resetMode(false); });
+async function sendResetCode(btn) {
+  $('#rsErr').textContent = '';
+  await act(btn, async () => {
+    try {
+      const r = await api('reset', {method: 'POST', body: {action: 'send'}});
+      $('#rsIntro').textContent = `Code sent to ${r.to}. It works for 10 minutes. Check spam too.`;
+      $('#rsSend').hidden = true; $('#rsStep2').hidden = false; $('#rsTotpBox').hidden = !r.needsTotp; $('#rsCode').focus();
+    } catch (err) { $('#rsErr').textContent = err.message; }
+  });
+}
+$('#rsSend').addEventListener('click', e => sendResetCode(e.currentTarget));
+$('#rsResend').addEventListener('click', e => { e.preventDefault(); sendResetCode($('#rsSend')); });
+$('#resetForm').addEventListener('submit', e => {
+  e.preventDefault(); $('#rsErr').textContent = '';
+  if ($('#rsPw1').value !== $('#rsPw2').value) { $('#rsErr').textContent = 'The two passwords are not the same'; return; }
+  act($('#rsBtn'), async () => {
+    try {
+      const r = await api('reset', {method: 'POST', body: {action: 'reset', code: $('#rsCode').value, totp: $('#rsTotp').value, newPassword: $('#rsPw1').value}});
+      ['#rsCode', '#rsTotp', '#rsPw1', '#rsPw2'].forEach(x => $(x).value = '');
+      resetMode(false); showApp(r.role); toast('New admin password saved. Other devices were signed out.');
+    } catch (err) { $('#rsErr').textContent = err.message; }
+  });
+});
 $('#logout').addEventListener('click', () => act($('#logout'), async () => { await api('logout', {method: 'POST'}); S = {products: [], batches: [], sales: [], expenseHeads: [], expenses: []}; derive(); setRole(null); showLogin(); }));
 
 // ---------- events ----------
@@ -1271,6 +1332,11 @@ function showSettings(st) {
     $('#totpCode').value = ''; $('#totpCode').focus();
   } else if (st.totpOn) { $('#totpSetup').hidden = true; $('#totpQr').innerHTML = ''; }
   $('#admPill').textContent = st.adminSetInApp ? 'set in app' : 'from Vercel';
+  $('#recPill').textContent = st.recoveryEmail ? 'on' : 'off'; $('#recPill').classList.toggle('on', !!st.recoveryEmail);
+  if (document.activeElement !== $('#recEmail')) $('#recEmail').value = st.recoveryEmail || '';
+  $('#recStatus').textContent = st.emailReady
+    ? (st.testSent ? `Test email sent to ${st.testSent}. If it arrived, resets will work.` : 'Email sending is set up.')
+    : 'Email sending is not set up yet: add RESEND_API_KEY in Vercel (see the access guide), then redeploy.';
   $('#salPill').textContent = st.salesmanEnabled ? 'on' : 'off';
   $('#salPill').classList.toggle('on', st.salesmanEnabled);
   $('#salOff').hidden = !st.salesmanEnabled;
@@ -1294,6 +1360,8 @@ $('#verifyForm').addEventListener('submit', e => {
   e.preventDefault();
   setAction($('#vBtn'), {action: 'verify', password: $('#vPw').value, code: $('#vCode').value}).finally(() => { $('#vPw').value = ''; $('#vCode').value = ''; });
 });
+$('#recForm').addEventListener('submit', e => { e.preventDefault(); setAction(e.submitter, {action: 'recoveryEmail', email: $('#recEmail').value}, $('#recEmail').value.trim() ? 'Recovery email saved' : 'Recovery email removed'); });
+$('#recTest').addEventListener('click', e => setAction(e.currentTarget, {action: 'testEmail'}));
 $('#setLock').addEventListener('click', () => act($('#setLock'), async () => { await api('settings', {method: 'POST', body: {action: 'lock'}}); showSettings(null); }));
 $('#admPwForm').addEventListener('submit', e => {
   e.preventDefault();
