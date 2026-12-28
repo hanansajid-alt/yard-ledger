@@ -98,6 +98,33 @@ async function generate(body, { budget = 105000 } = {}) {
   throw last || new HttpError(504, 'Google took too long to answer.');
 }
 
+// Step-by-step check for the admin: how long listing the models takes and what each model answers.
+export async function diagnose() {
+  const out = { keySet: geminiReady(), tries: [] };
+  if (!out.keySet) return out;
+  let t = Date.now();
+  try {
+    const r = await gfetch('/models?pageSize=1000', {}, 12000);
+    out.list = { status: r.status, ms: Date.now() - t };
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { out.list.error = j.error?.message?.slice(0, 200); return out; }
+    const all = (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => m.name.replace(/^models\//, ''));
+    out.flash = all.filter(n => rank(n) !== null).sort((a, b) => rank(b) - rank(a));
+    out.others = all.filter(n => rank(n) === null).slice(0, 40);
+  } catch (e) { out.list = { error: e.message, ms: Date.now() - t }; return out; }
+  for (const m of (out.flash || []).slice(0, 3)) {
+    t = Date.now();
+    const th = thinking(m);
+    const body = { contents: [{ role: 'user', parts: [{ text: 'Reply with the single word: ready' }] }], generationConfig: { maxOutputTokens: 50, ...(th ? { thinkingConfig: th } : {}) } };
+    try {
+      const r = await gfetch(`/models/${m}:generateContent`, { method: 'POST', body: JSON.stringify(body) }, 15000);
+      const j = await r.json().catch(() => ({}));
+      out.tries.push({ model: m, status: r.status, ms: Date.now() - t, reply: j.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').slice(0, 40), error: j.error?.message?.slice(0, 200) });
+    } catch (e) { out.tries.push({ model: m, error: e.message, ms: Date.now() - t }); }
+  }
+  return out;
+}
+
 export async function testGemini() {
   if (!geminiReady()) throw new HttpError(400, 'GEMINI_API_KEY is not set in Vercel yet.');
   const { model, json, ms } = await generate({ contents: [{ role: 'user', parts: [{ text: 'Reply with the single word: ready' }] }] }, { budget: 45000 });
