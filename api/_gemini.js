@@ -1,0 +1,202 @@
+// Voice entry: send a recording of the register to Google Gemini and get back
+// sale rows (product, quantity, total amount). Nothing is saved here: the rows
+// go back to the Record Sale form, where a person checks them and presses Save.
+import { query, HttpError, getSettings } from './_lib.js';
+
+const BASE = 'https://generativelanguage.googleapis.com/v1beta';
+export const geminiReady = () => !!process.env.GEMINI_API_KEY;
+
+// Words people say for a product, one per line: "spoken words = product name".
+// The admin can change this list in Settings → Voice entry.
+export const DEFAULT_WORDS = `bajri kaali, kaali bajri, sargodha wali bajri = Bajri Sargodha
+sakhi sarwar wali bajri = Bajri Sakhi Sarwar
+eent awwal, awwal eent, number 1 eent, brick 1 = BRICKS NO#1
+eent dom, dom eent, number 2 eent, brick 2 = BRICKS NO#2
+DG, GG, TG, maple, askari = Cement Maple/DG/ASKARI
+pakistan cement = Cement Pakistan
+tea iron, TRN, T iron = T-IRON
+garder, gaatar, girder = Gader
+sirgi, sirki = Sirkii
+chopper, shopping bag = Shopper
+chips powder = Powder
+baans, bans = Banns
+khidki, window = Window/khidki
+darwaza, gate, door = Gate/Door`;
+
+// ---------- which model ----------
+// Google renames models often, so ask Google which ones this key can use and
+// take the newest plain "Flash" model. GEMINI_MODEL in Vercel overrides this.
+let models = null, modelsAt = 0;
+async function gfetch(path, opts = {}) {
+  return fetch(BASE + path, { ...opts, headers: { 'x-goog-api-key': process.env.GEMINI_API_KEY, 'Content-Type': 'application/json', ...(opts.headers || {}) } });
+}
+function rank(name) {
+  // gemini-3.8-flash → [3.8, 3]; preview / lite rank lower
+  const m = name.match(/^gemini-(\d+(?:\.\d+)?)-flash(-lite)?(-preview)?(?:-\d\d-\d{4})?$/);
+  if (!m) return null;
+  return parseFloat(m[1]) + (m[2] ? 0 : 1000) + (m[3] ? 0 : 500);
+}
+export async function modelList() {
+  if (process.env.GEMINI_MODEL) return [process.env.GEMINI_MODEL];
+  if (models && Date.now() - modelsAt < 6 * 3600e3) return models;
+  const r = await gfetch('/models?pageSize=1000');
+  if (!r.ok) throw await gError(r);
+  const j = await r.json();
+  const names = (j.models || [])
+    .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+    .map(m => m.name.replace(/^models\//, ''))
+    .filter(n => rank(n) !== null)
+    .sort((a, b) => rank(b) - rank(a));
+  if (!names.length) throw new HttpError(502, 'Google did not offer a Gemini Flash model for this key.');
+  models = names.slice(0, 4); modelsAt = Date.now();
+  return models;
+}
+
+async function gError(r) {
+  let msg = ''; try { const j = await r.json(); msg = j.error?.message || ''; } catch {}
+  if (r.status === 400 && /API key/i.test(msg)) return new HttpError(502, 'Google says the Gemini key is not valid. Check GEMINI_API_KEY in Vercel.');
+  if (r.status === 403) return new HttpError(502, 'Google refused the Gemini key (403). Check GEMINI_API_KEY in Vercel.');
+  if (r.status === 429) return Object.assign(new HttpError(429, 'Google\'s free limit for voice entry is used up for now. Try again in a minute, or type the rows.'), { retryNext: true });
+  if (r.status === 404) return Object.assign(new HttpError(502, 'That Gemini model is not available.'), { retryNext: true });
+  if (r.status >= 500) return Object.assign(new HttpError(502, 'Google\'s Gemini service had a problem.'), { retryNext: true });
+  return new HttpError(502, 'Gemini error: ' + (msg || r.status));
+}
+
+// Call generateContent, moving to the next model if one is busy, missing or over its limit.
+async function generate(body) {
+  const list = await modelList();
+  let last;
+  for (const m of list) {
+    const r = await gfetch(`/models/${m}:generateContent`, { method: 'POST', body: JSON.stringify(body) });
+    if (r.ok) return { model: m, json: await r.json() };
+    last = await gError(r);
+    if (!last.retryNext) throw last;
+  }
+  throw last;
+}
+
+export async function testGemini() {
+  if (!geminiReady()) throw new HttpError(400, 'GEMINI_API_KEY is not set in Vercel yet.');
+  const { model, json } = await generate({ contents: [{ role: 'user', parts: [{ text: 'Reply with the single word: ready' }] }] });
+  const text = json.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim();
+  return { model, reply: text || '' };
+}
+
+// ---------- what Gemini is told ----------
+const SYSTEM = `You turn a shopkeeper's spoken sales register into sale rows.
+The shop is "Mian", a construction-materials store in Bahawalpur, Pakistan. The speaker reads the day's register aloud, line by line, in Urdu / Punjabi / Hindi mixed with English: product, quantity, and the TOTAL amount in rupees for that line.
+
+Rules:
+1. One row per sale the speaker reads, in the order spoken. Never invent, merge or skip rows. The same product read twice gives two rows.
+2. product_id must come from the product list. Use the "also called" words. If unsure between two products, choose the likelier one and explain in doubt. If it matches nothing, product_id = null and doubt says what was heard.
+3. qty is in the product's own unit (bags, kg, feet, pieces…) — the recent examples show what is normal. amount is the TOTAL rupees for the row, not the price per unit. If the speaker gives a rate ("… ke hisaab se", "rate …", "fi bori …") instead of a total, set amount = qty × rate and say so in doubt.
+4. Spoken numbers: sau = 100, hazaar = 1,000, lakh = 100,000, aadha = 0.5, sawa = +¼ (sawa do = 2.25, sawa sau = 125), derh = 1.5, dhai = 2.5, paune = −¼ (paune teen = 2.75). Hindko/Urdu forms like "chhiyasi sau assi" = 8,680, "ikkis sau" = 2,100. Amounts may be said in parts ("saat hazaar chaar sau pachaas" = 7,450).
+5. If the speaker corrects something ("nahi", "sorry", "galat", "cancel", "ye hata do"), use only the corrected value; drop a row that is cancelled.
+6. Compare amount ÷ qty with the product's usual rate. If it is far off (more than about 25%), or qty and amount may be swapped or misheard, still give your best reading and write a short doubt.
+7. doubt is null when you are confident. Otherwise one short English sentence, e.g. "Rs 1,200/bag but usual is 1,490 — check qty".
+8. heard: that row's words as spoken, in Roman Urdu (Latin letters).
+9. date: if the speaker says which date the sales are for, give it as YYYY-MM-DD (the register is for today or a past day; use today's year unless another is said), else null.
+10. said_total: if the speaker says the day's total, that number, else null.
+11. transcript: everything said, in Roman Urdu. Ignore greetings and side talk when making rows.`;
+
+const SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    transcript: { type: 'STRING' },
+    date: { type: 'STRING', nullable: true },
+    said_total: { type: 'NUMBER', nullable: true },
+    lines: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          heard: { type: 'STRING' },
+          product_id: { type: 'INTEGER', nullable: true },
+          qty: { type: 'NUMBER', nullable: true },
+          amount: { type: 'NUMBER', nullable: true },
+          doubt: { type: 'STRING', nullable: true },
+        },
+        required: ['heard', 'product_id', 'qty', 'amount', 'doubt'],
+        propertyOrdering: ['heard', 'product_id', 'qty', 'amount', 'doubt'],
+      },
+    },
+  },
+  required: ['transcript', 'date', 'said_total', 'lines'],
+  propertyOrdering: ['transcript', 'date', 'said_total', 'lines'],
+};
+
+const num = v => Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 });
+
+// Product list with each one's usual rate (middle of its last 20 sales, the same
+// rule as the rate warning) and its last 3 sales, so the model knows what is normal.
+export async function productContext() {
+  const [p, st, s] = await Promise.all([
+    query(`SELECT id, name FROM products ORDER BY name`),
+    query(`WITH r AS (
+             SELECT product_id, qty, amount, row_number() OVER (PARTITION BY product_id ORDER BY sold_at DESC, id DESC) AS rn
+             FROM sales WHERE qty > 0 AND amount > 0)
+           SELECT product_id,
+                  percentile_cont(0.5) WITHIN GROUP (ORDER BY (amount / qty)::float8) AS usual,
+                  count(*) AS n,
+                  json_agg(json_build_object('q', qty, 'a', amount) ORDER BY rn) FILTER (WHERE rn <= 3) AS ex
+           FROM r WHERE rn <= 20 GROUP BY product_id`),
+    getSettings(),
+  ]);
+  const stats = new Map(st.rows.map(r => [r.product_id, r]));
+  const words = (s.voice_words ?? DEFAULT_WORDS).split('\n').map(l => l.split('=')).filter(x => x.length === 2)
+    .map(([w, n]) => [w.trim(), n.trim().toLowerCase()]);
+  const lines = p.rows.map(pr => {
+    const also = words.filter(([, n]) => n === pr.name.toLowerCase()).map(([w]) => w).join(', ');
+    const t = stats.get(pr.id);
+    const usual = t && +t.n >= 3 ? ` | usual Rs ${num(t.usual)} per unit` : '';
+    const ex = t?.ex?.length ? ` | recent: ${t.ex.map(e => `${num(e.q)} → Rs ${num(e.a)}`).join('; ')}` : '';
+    return `${pr.id} | ${pr.name}${also ? ` | also called: ${also}` : ''}${usual}${ex}`;
+  });
+  return { ids: new Set(p.rows.map(r => r.id)), text: lines.join('\n') };
+}
+
+const MIME = { 'audio/webm': 'audio/webm', 'audio/ogg': 'audio/ogg', 'audio/mp4': 'audio/m4a', 'audio/x-m4a': 'audio/m4a', 'audio/m4a': 'audio/m4a', 'audio/aac': 'audio/aac', 'audio/mpeg': 'audio/mpeg', 'audio/wav': 'audio/wav' };
+
+export async function readSales({ audio, mime, today }) {
+  if (!geminiReady()) throw new HttpError(503, 'Voice entry is not set up yet: GEMINI_API_KEY is missing in Vercel.');
+  if (typeof audio !== 'string' || audio.length < 200) throw new HttpError(400, 'The recording is empty. Hold the phone closer and try again.');
+  if (audio.length > 4_000_000) throw new HttpError(413, 'The recording is too long. Record up to about 8 minutes at a time.');
+  const type = MIME[String(mime || '').split(';')[0].trim().toLowerCase()];
+  if (!type) throw new HttpError(400, 'This browser recorded audio in a format Gemini can\'t read.');
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(today || '') ? today : new Date().toISOString().slice(0, 10);
+
+  const ctx = await productContext();
+  const { model, json } = await generate({
+    systemInstruction: { parts: [{ text: SYSTEM }] },
+    contents: [{ role: 'user', parts: [
+      { inline_data: { mime_type: type, data: audio } },
+      { text: `Today is ${day}.\n\nProducts (id | name | also called | usual rate | recent sales as qty → total):\n${ctx.text}\n\nMake the sale rows from the recording.` },
+    ] }],
+    generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA },
+  });
+
+  const cand = json.candidates?.[0];
+  const text = cand?.content?.parts?.map(p => p.text || '').join('') || '';
+  if (!text) throw new HttpError(502, cand?.finishReason === 'SAFETY' ? 'Gemini would not read this recording.' : 'Gemini sent back nothing.');
+  let out; try { out = JSON.parse(text); } catch { throw new HttpError(502, 'Gemini\'s answer was cut off — if the recording was long, record in two parts.'); }
+
+  const pos = v => (typeof v === 'number' && isFinite(v) && v > 0 ? Math.round(v * 1000) / 1000 : null);
+  const lines = (Array.isArray(out.lines) ? out.lines : []).slice(0, 50).map(l => {
+    const known = Number.isInteger(l.product_id) && ctx.ids.has(l.product_id);
+    const doubts = [l.doubt, !known && l.product_id != null ? 'Product not in the list' : null].filter(Boolean);
+    return {
+      heard: String(l.heard || '').slice(0, 300),
+      productId: known ? l.product_id : null,
+      qty: pos(l.qty),
+      amount: typeof l.amount === 'number' && isFinite(l.amount) && l.amount >= 0 ? Math.round(l.amount * 100) / 100 : null,
+      doubt: doubts.join(' · ').slice(0, 300) || null,
+    };
+  });
+  return {
+    model,
+    lines,
+    date: /^\d{4}-\d{2}-\d{2}$/.test(out.date || '') ? out.date : null,
+    saidTotal: pos(out.said_total),
+    transcript: String(out.transcript || '').slice(0, 8000),
+  };
+}

@@ -7,6 +7,7 @@ import {
   checkNewPassword, EMAIL_RE, maskEmail, emailReady, sendEmail,
 } from './_lib.js';
 import QRCode from 'qrcode';
+import { geminiReady, testGemini, DEFAULT_WORDS } from './_gemini.js';
 
 const slow = () => new Promise(r => setTimeout(r, 700));
 const checkNew = checkNewPassword;
@@ -14,7 +15,8 @@ const checkNew = checkNewPassword;
 async function state(req) {
   const s = await getSettings(true);
   const log = await query(`SELECT at, what FROM settings_log ORDER BY at DESC, id DESC LIMIT 20`);
-  return { ...passwordInfo(s), totpOn: !!totpRec(s), recoveryEmail: s.recovery_email || '', emailReady: emailReady(), lockHours: await lockHours(), minLock: MIN_LOCK_HOURS, maxLock: MAX_LOCK_HOURS,
+  return { ...passwordInfo(s), totpOn: !!totpRec(s), recoveryEmail: s.recovery_email || '', emailReady: emailReady(),
+    voiceReady: geminiReady(), voiceWords: s.voice_words ?? DEFAULT_WORDS, voiceWordsDefault: DEFAULT_WORDS, lockHours: await lockHours(), minLock: MIN_LOCK_HOURS, maxLock: MAX_LOCK_HOURS,
     verifiedUntil: await verifiedUntil(req), log: log.rows };
 }
 
@@ -88,6 +90,15 @@ export default route({
       if (!email) throw new HttpError(400, 'Save a recovery email first');
       await sendEmail(email, 'Mian ledger: test email', 'This is a test. Password-reset codes for the Mian ledger admin will come to this address.');
       const st = await state(req); st.testSent = maskEmail(email); return st;
+    } else if (a === 'voiceWords') {
+      const w = String(body.words ?? '').replace(/\r/g, '').split('\n').map(l => l.trim()).filter(Boolean).join('\n');
+      if (w.length > 8000) throw new HttpError(400, 'The word list is too long');
+      const bad = w.split('\n').find(l => l.split('=').length !== 2 || !l.split('=')[0].trim() || !l.split('=')[1].trim());
+      if (bad) throw new HttpError(400, `Each line needs words = product name. Fix: "${bad.slice(0, 60)}"`);
+      await setSetting('voice_words', w, 'Voice entry word list changed');
+    } else if (a === 'voiceTest') {
+      const t = await testGemini();
+      const st = await state(req); st.voiceTest = t; return st;
     } else if (a === 'signOutAll') {
       await signOutEveryone('Everyone signed out');
     } else throw new HttpError(400, 'Unknown setting');

@@ -99,6 +99,10 @@ no separate setup step.
    - `ADMIN_PASSWORD` — the admin password
    - `SALESMAN_PASSWORD` — optional, the salesman's password (must be different)
    - `SESSION_SECRET` — optional, any long random text
+   - `RESEND_API_KEY` — optional, lets "Forgot admin password?" email a code
+   - `GEMINI_API_KEY` — optional, turns on voice entry (🎤 in Record Sale).
+     Make a free key at aistudio.google.com → Get API key. `GEMINI_MODEL`
+     can pin a model; otherwise the newest Gemini Flash model is used.
 5. **Deploy.** Open the URL Vercel gives you, sign in, and start by adding your
    products in the **Products** tab.
 

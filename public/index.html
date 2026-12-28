@@ -232,6 +232,17 @@ nav.tabs a[aria-current]{color:var(--ink);border-bottom-color:var(--yellow)}
 @media(max-width:640px){.srow{grid-template-columns:1fr 1fr 44px}.srow>div:first-child{grid-column:1/-1}.srow .lbl{display:block}}
 .saleacts{display:flex;gap:12px;flex-wrap:wrap;margin-top:16px}
 .saletotal{margin-left:auto;align-self:center;font:500 15px var(--mono)}
+.srow .info{white-space:pre-line}
+.srow.flag{background:#fff7d6;box-shadow:0 0 0 6px #fff7d6;border-radius:2px}
+.voice{display:flex;gap:10px;flex-wrap:wrap;align-items:center;border:1.5px dashed var(--line);padding:12px 14px;margin:0 0 16px;border-radius:4px}
+.voice .btn.mic{background:var(--navy)}
+.voice .btn.mic.rec{background:var(--red);animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.7}}
+#micStatus{flex:1 1 220px}
+.vsum{border-left:4px solid var(--yellow);background:#fffbea;padding:10px 14px;margin:0 0 16px;font-size:14px}
+.vsum.bad{border-left-color:var(--red);background:#fff1f1}
+.vsum details{margin-top:6px}.vsum summary{cursor:pointer;color:var(--muted);font-size:13px}
+.vsum pre{white-space:pre-wrap;font:12px/1.5 var(--mono);margin:6px 0 0;max-height:220px;overflow:auto}
 </style>
 <section class="view" id="v-sale" hidden>
   <form class="panel" id="saleForm">
@@ -241,12 +252,20 @@ nav.tabs a[aria-current]{color:var(--ink);border-bottom-color:var(--yellow)}
       <input id="saleAt" type="datetime-local">
     </div>
     <p class="hint" style="margin-bottom:10px">Leave blank to use right now.</p>
+    <div class="voice" id="voiceBox">
+      <button class="btn mic" type="button" id="micBtn">🎤 Speak the sales</button>
+      <button class="btn ghost" type="button" id="micCancel" hidden>Cancel</button>
+      <button class="btn ghost" type="button" id="micRetry" hidden>Try again</button>
+      <span class="small" id="micStatus">Press, read the register aloud (product, quantity, total), then press Stop. The rows fill in below for you to check.</span>
+    </div>
+    <div id="voiceSum"></div>
     <div id="rows"></div>
     <div class="saleacts">
       <button class="btn" type="button" id="addRow">+ Add product</button>
       <button class="btn y" id="saleBtn">Record sale(s)</button>
       <span class="saletotal" id="saleTotal"></span>
     </div>
+    <p class="hint">Keyboard: Enter moves Product → Quantity → Amount → next row. Enter on an empty row jumps to Record sale(s). Ctrl/⌘ + Enter saves.</p>
     <p class="hint">Each row draws from the oldest active batch first, spilling into the next one if needed (FIFO). To force a sale from a specific batch, use "Log a sale" on that batch's card in the Stock Yard instead.</p>
   </form>
 </section>
@@ -478,6 +497,23 @@ tr.today td{box-shadow:inset 0 0 0 9999px color-mix(in srgb,var(--yellow) 14%,tr
         <div class="f"><label class="lbl" for="recEmail">Email</label><input id="recEmail" type="email" autocomplete="email" placeholder="you@example.com"></div>
         <button class="btn">Save email</button>
         <button class="btn ghost" type="button" id="recTest" style="margin-left:6px">Send test email</button>
+      </form>
+
+      <div class="panel">
+        <h2>Backup</h2>
+        <p>Download all the books to keep on your computer or phone: sales, deliveries, expenses and products. You get one .zip file; inside, each list opens in Excel or Numbers. No passwords are in it. Good habit: download once a week.</p>
+        <button class="btn y" type="button" id="backupBtn">Download backup</button>
+      </div>
+
+      <form class="panel" id="voiceForm" autocomplete="off">
+        <h2>Voice entry <span class="pill" id="voicePill"></span></h2>
+        <p>In Record Sale, press 🎤 and read the register aloud. Google Gemini turns it into rows; you check them and press Record sale(s). The recording and the product list are sent to Google.</p>
+        <p class="small" id="voiceStatus"></p>
+        <label class="lbl" for="voiceWords">Words the mic should know — one per line: spoken words = product name</label>
+        <textarea id="voiceWords" rows="10" spellcheck="false" style="width:100%;font:13px/1.5 var(--mono);padding:10px;border:1.5px solid var(--line);border-radius:2px;margin-bottom:10px"></textarea>
+        <button class="btn">Save words</button>
+        <button class="btn ghost" type="button" id="voiceDefault" style="margin-left:6px">Put back default list</button>
+        <button class="btn ghost" type="button" id="voiceTest" style="margin-left:6px">Test Gemini</button>
       </form>
 
       <div class="panel">
@@ -724,8 +760,8 @@ function renderRows() {
   const opts = S.products.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
   $('#rows').innerHTML = rows.map((r, i) => `<div class="srow" data-i="${i}">
     <div><label class="lbl" for="rp${i}">Product</label><select id="rp${i}" data-f="p"><option value="">Select…</option>${opts}</select></div>
-    <div><label class="lbl" for="rq${i}">Quantity</label><input id="rq${i}" data-f="q" type="number" inputmode="decimal" step="any" min="0"></div>
-    <div><label class="lbl" for="ra${i}">Total amount (Rs.)</label><input id="ra${i}" data-f="a" type="number" inputmode="decimal" step="any" min="0"></div>
+    <div><label class="lbl" for="rq${i}">Quantity</label><input id="rq${i}" data-f="q" type="number" inputmode="decimal" enterkeyhint="next" step="any" min="0"></div>
+    <div><label class="lbl" for="ra${i}">Total amount (Rs.)</label><input id="ra${i}" data-f="a" type="number" inputmode="decimal" enterkeyhint="next" step="any" min="0"></div>
     <button class="btn x" type="button" data-act="rmrow" data-i="${i}" aria-label="Remove row">✕</button>
     <div class="info" id="ri${i}"></div></div>`).join('');
   rows.forEach((r, i) => { $('#rp' + i).value = r.p; $('#rq' + i).value = r.q; $('#ra' + i).value = r.a; });
@@ -758,21 +794,33 @@ function previewRows() {
     const el = $('#ri' + i); if (!el) return;
     const pid = +r.p, q = +r.q;
     total += +r.a || 0;
-    if (!pid) { el.textContent = ''; el.className = 'info'; return; }
-    const f = fifo(pid, q > 0 ? q : 0, taken);
-    if (!(q > 0)) { el.textContent = `${qn(f.stock)} in stock`; el.className = 'info'; return; }
-    if (f.short) {
-      f.parts.forEach(p => taken.set(p.b, r3((taken.get(p.b) || 0) + p.q)));
-      el.textContent = isAdmin()
-        ? `⚠ Only ${qn(f.stock)} in stock — ${qn(f.missing)} short. You can still save: stock shows minus until you log a delivery.`
-        : `Only ${qn(f.stock)} in stock`;
-      el.className = isAdmin() ? 'info warn' : 'info bad'; return;
+    let txt = '', cls = 'info';
+    if (pid) {
+      const f = fifo(pid, q > 0 ? q : 0, taken);
+      if (!(q > 0)) txt = `${qn(f.stock)} in stock`;
+      else if (f.short) {
+        f.parts.forEach(p => taken.set(p.b, r3((taken.get(p.b) || 0) + p.q)));
+        txt = isAdmin()
+          ? `⚠ Only ${qn(f.stock)} in stock — ${qn(f.missing)} short. You can still save: stock shows minus until you log a delivery.`
+          : `Only ${qn(f.stock)} in stock`;
+        cls = isAdmin() ? 'info warn' : 'info bad';
+      } else {
+        f.parts.forEach(p => taken.set(p.b, r3((taken.get(p.b) || 0) + p.q)));
+        const unit = +r.a > 0 ? ` · Rs. ${(+r.a / q).toLocaleString('en-US', {maximumFractionDigits: 2})}/unit` : '';
+        const warn = rateWarning(pid, q, +r.a);
+        txt = 'From ' + f.parts.map(p => `Batch #${p.b} (${qn(p.q)})`).join(' → ') + unit + (warn ? '\n' + warn : '');
+        if (warn) cls = 'info warn';
+      }
     }
-    f.parts.forEach(p => taken.set(p.b, r3((taken.get(p.b) || 0) + p.q)));
-    const unit = +r.a > 0 ? ` · Rs. ${(+r.a / q).toLocaleString('en-US', {maximumFractionDigits: 2})}/unit` : '';
-    const warn = rateWarning(pid, q, +r.a);
-    el.textContent = 'From ' + f.parts.map(p => `Batch #${p.b} (${qn(p.q)})`).join(' → ') + unit + (warn ? '\n' + warn : '');
-    el.className = warn ? 'info warn' : 'info';
+    // Rows filled from the mic show what was heard, and any doubt until the row is touched.
+    const v = r.v;
+    if (v) {
+      const doubt = !v.ok && (v.doubt || (!pid ? 'Product not understood — pick it' : ''));
+      txt = [`🎤 Heard: “${v.heard}”`, doubt ? '⚠ ' + doubt : '', txt].filter(Boolean).join('\n');
+      if (doubt && cls === 'info') cls = 'info warn';
+    }
+    el.textContent = txt; el.className = cls;
+    el.parentElement.classList.toggle('flag', cls !== 'info');
   });
   $('#saleTotal').textContent = total ? 'Total ' + rs(total) : '';
 }
@@ -1024,8 +1072,35 @@ $('#monthClear').addEventListener('click', () => { $('#month').value = ''; rende
 
 $('#rows').addEventListener('input', e => {
   const row = e.target.closest('.srow'); if (!row || !e.target.dataset.f) return;
-  rows[+row.dataset.i][e.target.dataset.f] = e.target.value; previewRows();
+  const r = rows[+row.dataset.i]; r[e.target.dataset.f] = e.target.value;
+  if (r.v) r.v.ok = true; // touched = checked by a person
+  previewRows();
 });
+// Enter: Product → Quantity → Amount → next row's Product (a new row is added after the last).
+// On an empty row Enter jumps to the save button. Ctrl/⌘ + Enter saves.
+$('#rows').addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || e.isComposing) return;
+  const t = e.target, row = t.closest('.srow'); if (!row || !t.dataset.f) return;
+  e.preventDefault();
+  if (e.metaKey || e.ctrlKey) return $('#saleForm').requestSubmit($('#saleBtn'));
+  const i = +row.dataset.i, go = el => { el.focus(); if (el.select) el.select(); };
+  if (t.dataset.f === 'p') return t.value ? go($('#rq' + i)) : $('#saleBtn').focus();
+  if (t.dataset.f === 'q') return go($('#ra' + i));
+  if (i + 1 < rows.length) return go($('#rp' + (i + 1)));
+  const r = rows[i];
+  if (!(r.p || r.q || r.a)) return $('#saleBtn').focus();
+  rows.push({p: '', q: '', a: ''}); renderRows(); $('#rp' + (i + 1)).focus();
+});
+// Picking a product from the open list (mouse, or arrows/space on a Mac) also moves on to Quantity.
+const isMac = /Mac/.test(navigator.platform || navigator.userAgent);
+$('#rows').addEventListener('mousedown', e => { if (e.target.dataset?.f === 'p') e.target.dataset.pick = '1'; });
+$('#rows').addEventListener('keydown', e => { if (isMac && e.target.dataset?.f === 'p' && [' ', 'ArrowDown', 'ArrowUp'].includes(e.key)) e.target.dataset.pick = '1'; });
+$('#rows').addEventListener('change', e => {
+  const t = e.target; if (t.dataset?.f !== 'p') return;
+  if (t.dataset.pick && t.value && matchMedia('(pointer:fine)').matches) { const q = t.closest('.srow').querySelector('[data-f="q"]'); q.focus(); q.select(); }
+  delete t.dataset.pick;
+});
+$('#rows').addEventListener('focusout', e => { if (e.target.dataset?.f === 'p') delete e.target.dataset.pick; });
 $('#addRow').addEventListener('click', () => { rows.push({p: '', q: '', a: ''}); renderRows(); $('#rp' + (rows.length - 1)).focus(); });
 $('#saleForm').addEventListener('submit', e => {
   e.preventDefault();
@@ -1037,18 +1112,95 @@ $('#saleForm').addEventListener('submit', e => {
     if (r.a === '' || +r.a < 0) return toast(`Row ${i + 1}: enter the total amount`, true);
   }
   const odd = items.map((r, i) => rateWarning(+r.p, +r.q, +r.a) ? i + 1 : 0).filter(Boolean);
+  const unchecked = items.map((r, i) => r.v && !r.v.ok && r.v.doubt ? i + 1 : 0).filter(Boolean);
   const taken = new Map(), shortRows = [];
   items.forEach((r, i) => { const f = fifo(+r.p, +r.q, taken); f.parts.forEach(p => taken.set(p.b, r3((taken.get(p.b) || 0) + p.q))); if (f.short) shortRows.push(i + 1); });
   if (shortRows.length && !isAdmin()) return toast(`Row ${shortRows.join(', ')}: not enough stock. Ask the admin to log the delivery first.`, true);
-  const why = [odd.length ? `Row ${odd.join(', ')}: rate looks unusual.` : '', shortRows.length ? `Row ${shortRows.join(', ')}: not enough stock — it will show minus.` : ''].filter(Boolean).join(' ');
+  const why = [unchecked.length ? `Row ${unchecked.join(', ')}: voice row not checked yet.` : '', odd.length ? `Row ${odd.join(', ')}: rate looks unusual.` : '', shortRows.length ? `Row ${shortRows.join(', ')}: not enough stock — it will show minus.` : ''].filter(Boolean).join(' ');
   if (why && !confirmed($('#saleBtn'))) return toast(why + ' Check it, then press again to save.', true);
   act($('#saleBtn'), async () => {
     const r = await api('sales', {method: 'POST', body: {soldAt: localToIso($('#saleAt').value), allowShort: shortRows.length > 0, items: items.map(r => ({productId: +r.p, qty: +r.q, amount: +r.a}))}});
     toast(`${r.ids.length} sale${r.ids.length > 1 ? 's' : ''} recorded`);
-    rows = [{p: '', q: '', a: ''}]; $('#saleAt').value = '';
+    rows = [{p: '', q: '', a: ''}]; $('#saleAt').value = ''; $('#voiceSum').innerHTML = ''; voice.last = null; micUi('idle');
     await load(); renderRows();
   });
 });
+
+// ---------- VOICE ENTRY ----------
+// Record the register being read aloud, send it to /api/voice (Google Gemini) and
+// fill the rows. Nothing is saved until Record sale(s) is pressed.
+const voice = {rec: null, chunks: [], t0: 0, timer: null, last: null, busy: false};
+const MAX_REC = 8 * 60; // seconds
+function micUi(state, msg) {
+  const b = $('#micBtn');
+  b.classList.toggle('rec', state === 'rec'); b.disabled = state === 'busy';
+  b.textContent = state === 'rec' ? '■ Stop' : state === 'busy' ? 'Reading…' : '🎤 Speak the sales';
+  $('#micCancel').hidden = state !== 'rec';
+  $('#micRetry').hidden = !(state === 'idle' && voice.last && msg && msg.startsWith('⚠'));
+  $('#micStatus').textContent = msg ?? (state === 'idle' ? 'Press, read the register aloud (product, quantity, total), then press Stop. The rows fill in below for you to check.' : '');
+}
+async function startRec() {
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return toast('This browser can\'t record. Use Chrome, or Safari on iPhone.', true);
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, channelCount: 1}}); }
+  catch { return micUi('idle', '⚠ The microphone is blocked. Allow the microphone for this site (lock icon next to the address), then press again.'); }
+  const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'].find(t => MediaRecorder.isTypeSupported(t)) || '';
+  const rec = new MediaRecorder(stream, {...(type ? {mimeType: type} : {}), audioBitsPerSecond: 32000});
+  voice.rec = rec; voice.chunks = []; voice.cancelled = false;
+  rec.ondataavailable = e => { if (e.data.size) voice.chunks.push(e.data); };
+  rec.onstop = () => {
+    stream.getTracks().forEach(t => t.stop()); clearInterval(voice.timer); voice.rec = null;
+    if (voice.cancelled) return micUi('idle');
+    const blob = new Blob(voice.chunks, {type: rec.mimeType || type || 'audio/webm'});
+    if ((Date.now() - voice.t0) < 1500 || blob.size < 2000) return micUi('idle', '⚠ That was too short. Press, speak, then press Stop.');
+    voice.last = blob; sendVoice(blob);
+  };
+  rec.start(1000); voice.t0 = Date.now();
+  const tick = () => {
+    const sec = Math.floor((Date.now() - voice.t0) / 1000);
+    micUi('rec', `Recording ${Math.floor(sec / 60)}:${pad(sec % 60)} — read each line: product, quantity, total. Press Stop when done.`);
+    if (sec >= MAX_REC) rec.stop();
+  };
+  tick(); voice.timer = setInterval(tick, 500);
+}
+const toB64 = blob => new Promise((ok, no) => { const f = new FileReader(); f.onload = () => ok(String(f.result).split(',')[1] || ''); f.onerror = no; f.readAsDataURL(blob); });
+async function sendVoice(blob) {
+  voice.busy = true; micUi('busy', 'Reading your voice… this takes about 10–40 seconds.');
+  try {
+    const r = await api('voice', {method: 'POST', body: {audio: await toB64(blob), mime: blob.type, today: today()}});
+    applyVoice(r); micUi('idle', `Done. Check the rows below${r.lines.some(l => l.doubt || !l.productId) ? ' — yellow ones need a look' : ''}, then press Record sale(s).`);
+  } catch (e) {
+    micUi('idle', '⚠ ' + e.message + ' Your recording is kept: press Try again.');
+  } finally { voice.busy = false; }
+}
+function applyVoice(r) {
+  if (!r.lines.length) { $('#voiceSum').innerHTML = `<div class="vsum bad">No sales were heard in the recording. ${r.transcript ? `<details><summary>What was heard</summary><pre>${esc(r.transcript)}</pre></details>` : ''}</div>`; return; }
+  const keep = rows.filter(x => x.p || x.q || x.a);
+  const added = r.lines.map(l => ({p: l.productId ? String(l.productId) : '', q: l.qty ?? '', a: l.amount ?? '', v: {heard: l.heard, doubt: l.doubt}}));
+  rows = [...keep, ...added];
+  let dateNote = '';
+  if (r.date) {
+    const cur = $('#saleAt').value.slice(0, 10);
+    if (!cur) { $('#saleAt').value = r.date + 'T12:31'; dateNote = `Sale date set to ${fmtD(r.date)} because you said it — change it above if wrong.`; }
+    else if (cur !== r.date) dateNote = `⚠ You said ${fmtD(r.date)} but the date box says ${fmtD(cur)}. Check the date above.`;
+  }
+  const sum = added.reduce((t, x) => t + (+x.a || 0), 0);
+  const flagged = added.filter(x => x.v.doubt || !x.p).length;
+  let totNote = '';
+  if (r.saidTotal) {
+    const diff = Math.round((sum - r.saidTotal) * 100) / 100;
+    totNote = diff === 0 ? ` You said the total is ${rs(r.saidTotal)} — it matches ✓.` : ` ⚠ You said the total is ${rs(r.saidTotal)}, the rows add up to ${rs(sum)} (difference ${rs(Math.abs(diff))}).`;
+  }
+  const bad = flagged || (r.saidTotal && Math.abs(sum - r.saidTotal) >= 0.01) || dateNote.startsWith('⚠');
+  $('#voiceSum').innerHTML = `<div class="vsum${bad ? ' bad' : ''}"><b>🎤 ${added.length} row${added.length > 1 ? 's' : ''} added from your voice · ${rs(sum)}.</b>${esc(totNote)}
+    ${flagged ? `<br>${flagged} row${flagged > 1 ? 's' : ''} in yellow need a look. Changing anything in a row marks it as checked.` : ''}
+    ${dateNote ? `<br>${esc(dateNote)}` : ''}
+    <details><summary>What was heard</summary><pre>${esc(r.transcript)}</pre></details></div>`;
+  renderRows();
+}
+$('#micBtn').addEventListener('click', () => { if (voice.busy) return; if (voice.rec) voice.rec.stop(); else startRec(); });
+$('#micCancel').addEventListener('click', () => { if (voice.rec) { voice.cancelled = true; voice.rec.stop(); } });
+$('#micRetry').addEventListener('click', () => { if (voice.last && !voice.busy) sendVoice(voice.last); });
 
 $('#fDate').addEventListener('input', () => { ui.logPage = 0; renderLog(); });
 // Picking a batch shows ALL sales from that batch, so the day filter is cleared.
@@ -1337,6 +1489,11 @@ function showSettings(st) {
   $('#recStatus').textContent = st.emailReady
     ? (st.testSent ? `Test email sent to ${st.testSent}. If it arrived, resets will work.` : 'Email sending is set up.')
     : 'Email sending is not set up yet: add RESEND_API_KEY in Vercel (see the access guide), then redeploy.';
+  $('#voicePill').textContent = st.voiceReady ? 'on' : 'off'; $('#voicePill').classList.toggle('on', !!st.voiceReady);
+  if (document.activeElement !== $('#voiceWords')) $('#voiceWords').value = st.voiceWords || '';
+  VOICE_DEFAULT = st.voiceWordsDefault || '';
+  $('#voiceStatus').textContent = !st.voiceReady ? 'Not set up yet: add GEMINI_API_KEY in Vercel (see the access guide), then redeploy.'
+    : st.voiceTest ? `Gemini works ✓ (model ${st.voiceTest.model}).` : 'Gemini key is set. Press "Test Gemini" to check it.';
   $('#salPill').textContent = st.salesmanEnabled ? 'on' : 'off';
   $('#salPill').classList.toggle('on', st.salesmanEnabled);
   $('#salOff').hidden = !st.salesmanEnabled;
@@ -1362,6 +1519,66 @@ $('#verifyForm').addEventListener('submit', e => {
 });
 $('#recForm').addEventListener('submit', e => { e.preventDefault(); setAction(e.submitter, {action: 'recoveryEmail', email: $('#recEmail').value}, $('#recEmail').value.trim() ? 'Recovery email saved' : 'Recovery email removed'); });
 $('#recTest').addEventListener('click', e => setAction(e.currentTarget, {action: 'testEmail'}));
+let VOICE_DEFAULT = '';
+$('#voiceForm').addEventListener('submit', e => { e.preventDefault(); setAction(e.submitter, {action: 'voiceWords', words: $('#voiceWords').value}, 'Word list saved'); });
+$('#voiceDefault').addEventListener('click', () => { $('#voiceWords').value = VOICE_DEFAULT; toast('Default list put back — press Save words to keep it'); });
+$('#voiceTest').addEventListener('click', e => setAction(e.currentTarget, {action: 'voiceTest'}, 'Gemini works'));
+
+// ---------- BACKUP ----------
+// A .zip (no compression) of CSV files that open in Excel / Numbers, plus backup.json with every row.
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = u => { let c = 0xFFFFFFFF; for (let i = 0; i < u.length; i++) c = CRC[(c ^ u[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+function makeZip(files) {
+  const enc = new TextEncoder(), parts = [], central = []; let off = 0;
+  const d = new Date(), dt = ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)), dd = (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate());
+  for (const f of files) {
+    const name = enc.encode(f.name), data = enc.encode(f.text), crc = crc32(data);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true);
+    h.setUint16(10, dt, true); h.setUint16(12, dd, true); h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true);
+    h.setUint16(26, name.length, true); h.setUint16(28, 0, true);
+    parts.push(h, name, data);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(10, 0, true);
+    c.setUint16(12, dt, true); c.setUint16(14, dd, true); c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true);
+    c.setUint16(28, name.length, true); c.setUint32(42, off, true);
+    central.push(c, name);
+    off += 30 + name.length + data.length;
+  }
+  const size = central.reduce((t, x) => t + x.byteLength, 0);
+  const e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, size, true); e.setUint32(16, off, true);
+  return new Blob([...parts, ...central, e], {type: 'application/zip'});
+}
+const csvCell = v => { const t = v == null ? '' : String(v); return /[",\n\r]/.test(t) || /^[=+\-@]/.test(t) && isNaN(+t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+const bkCsv = (head, rowsOut) => '\ufeff' + [head, ...rowsOut].map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
+$('#backupBtn').addEventListener('click', e => act(e.currentTarget, async () => {
+  await load();
+  const pn = id => (S.products.find(p => p.id === id) || {}).name || '#' + id;
+  const hn = id => (S.expenseHeads.find(h => h.id === id) || {}).name || '#' + id;
+  const r2 = n => Math.round(n * 100) / 100;
+  const sales = [...S.sales].sort((a, b) => a.sold_at.localeCompare(b.sold_at) || a.id - b.id);
+  const bat = [...S.batches].sort((a, b) => String(a.delivered_on).localeCompare(String(b.delivered_on)) || a.id - b.id);
+  const stock = new Map();
+  S.batches.forEach(b => stock.set(b.product_id, (stock.get(b.product_id) || 0) + +b.qty));
+  S.sales.forEach(x => stock.set(x.product_id, (stock.get(x.product_id) || 0) - +x.qty));
+  const tm = iso => { const d = new Date(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  const files = [
+    {name: 'sales.csv', text: bkCsv(['Sale ID', 'Date', 'Time', 'Product', 'Quantity', 'Total amount (Rs)', 'Rate per unit (Rs)', 'Batches used'],
+      sales.map(x => [x.id, dayOf(x.sold_at), tm(x.sold_at), pn(x.product_id), +x.qty, +x.amount, +x.qty ? r2(+x.amount / +x.qty) : '', (x.parts || []).map(p => `#${p.b}: ${+p.q}`).join(' ')]))},
+    {name: 'deliveries.csv', text: bkCsv(['Batch ID', 'Delivered on', 'Product', 'Quantity', 'Total cost (Rs)', 'Cost per unit (Rs)', 'Sold from it', 'Note'],
+      bat.map(b => [b.id, String(b.delivered_on).slice(0, 10), pn(b.product_id), +b.qty, +b.total_cost, r2(+b.total_cost / +b.qty), +b.used, b.note || '']))},
+    {name: 'expenses.csv', text: bkCsv(['ID', 'Date', 'Head', 'Amount (Rs)', 'Note'],
+      [...S.expenses].sort((a, b) => String(a.spent_on).localeCompare(String(b.spent_on))).map(x => [x.id, String(x.spent_on).slice(0, 10), hn(x.head_id), +x.amount, x.note || '']))},
+    {name: 'products.csv', text: bkCsv(['ID', 'Product', 'Stock now'], S.products.map(p => [p.id, p.name, r2(stock.get(p.id) || 0)]))},
+    {name: 'backup.json', text: JSON.stringify({app: 'Yard Ledger (Mian)', exportedAt: new Date().toISOString(), products: S.products, batches: S.batches, sales: S.sales, expenseHeads: S.expenseHeads, expenses: S.expenses}, null, 1)},
+    {name: 'README.txt', text: `Mian / Yard Ledger backup, made ${fmtT(new Date().toISOString())}.\r\n\r\nsales.csv, deliveries.csv, expenses.csv, products.csv open in Excel, Numbers or Google Sheets.\r\nbackup.json has every row exactly as stored, so the books can be rebuilt from it.\r\nNo passwords or keys are in this file.\r\n\r\n${S.sales.length} sales, ${S.batches.length} deliveries, ${S.expenses.length} expenses, ${S.products.length} products.\r\n`},
+  ];
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(makeZip(files)); a.download = `Mian-backup-${today()}.zip`;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  toast(`Backup downloaded: ${S.sales.length} sales, ${S.batches.length} deliveries, ${S.expenses.length} expenses`);
+}));
 $('#setLock').addEventListener('click', () => act($('#setLock'), async () => { await api('settings', {method: 'POST', body: {action: 'lock'}}); showSettings(null); }));
 $('#admPwForm').addEventListener('submit', e => {
   e.preventDefault();
