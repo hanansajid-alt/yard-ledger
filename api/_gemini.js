@@ -99,7 +99,7 @@ async function generate(body, { budget = 105000 } = {}) {
 }
 
 // Step-by-step check for the admin: how long listing the models takes and what each model answers.
-export async function diagnose() {
+export async function diagnose(pick) {
   const out = { keySet: geminiReady(), tries: [] };
   if (!out.keySet) return out;
   let t = Date.now();
@@ -112,12 +112,12 @@ export async function diagnose() {
     out.flash = all.filter(n => rank(n) !== null).sort((a, b) => rank(b) - rank(a));
     out.others = all.filter(n => rank(n) === null).slice(0, 40);
   } catch (e) { out.list = { error: e.message, ms: Date.now() - t }; return out; }
-  for (const m of (out.flash || []).slice(0, 3)) {
+  for (const m of (pick && pick.length ? pick : (out.flash || [])).slice(0, 5)) {
     t = Date.now();
     const th = thinking(m);
     const body = { contents: [{ role: 'user', parts: [{ text: 'Reply with the single word: ready' }] }], generationConfig: { maxOutputTokens: 50, ...(th ? { thinkingConfig: th } : {}) } };
     try {
-      const r = await gfetch(`/models/${m}:generateContent`, { method: 'POST', body: JSON.stringify(body) }, 15000);
+      const r = await gfetch(`/models/${m}:generateContent`, { method: 'POST', body: JSON.stringify(body) }, 20000);
       const j = await r.json().catch(() => ({}));
       out.tries.push({ model: m, status: r.status, ms: Date.now() - t, reply: j.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').slice(0, 40), error: j.error?.message?.slice(0, 200) });
     } catch (e) { out.tries.push({ model: m, error: e.message, ms: Date.now() - t }); }
