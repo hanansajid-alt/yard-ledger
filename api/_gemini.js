@@ -174,27 +174,26 @@ export async function testGemini() {
 }
 
 // ---------- what Gemini is told ----------
-const SYSTEM = `You turn a shopkeeper's spoken sales register into sale rows.
-The shop is "Mian", a construction-materials store in Bahawalpur, Pakistan. The speaker reads the day's register aloud, line by line, in Urdu / Punjabi / Hindi mixed with English: product, quantity, and the TOTAL amount in rupees for that line.
+const SYSTEM = `You turn a shopkeeper's sales register, read aloud and written down word for word, into sale rows.
+The shop is "Mian", a construction-materials store in Bahawalpur, Pakistan. The speaker reads the day's register line by line, in Urdu / Punjabi / Hindi mixed with English: product, quantity, and the TOTAL amount in rupees for that line. The written-down text may be in Urdu script, Roman Urdu or a mix, with numbers as digits or words, and may have small mistakes in product names.
 
 Rules:
-0. First decide if a person is actually speaking in the recording. If it is silence, noise, music, a tone or speech you cannot make out, set speech = false, transcript = "" and lines = []. Never make up a row: every row must come from words that were really spoken. Only use the product list to recognise names you actually heard.
-1. One row per sale the speaker reads, in the order spoken. Never invent, merge or skip rows. The same product read twice gives two rows.
-2. product_id must come from the product list. Use the "also called" words. If unsure between two products, choose the likelier one and explain in doubt. If it matches nothing, product_id = null and doubt says what was heard.
-3. qty is in the product's own unit (bags, kg, feet, pieces…) — the recent examples show what is normal. amount is the TOTAL rupees for the row, not the price per unit. If the speaker gives a rate ("… ke hisaab se", "rate …", "fi bori …") instead of a total, set amount = qty × rate and say so in doubt.
-4. Spoken numbers: sau = 100, hazaar = 1,000, lakh = 100,000, aadha = 0.5, sawa = +¼ (sawa do = 2.25, sawa sau = 125), derh = 1.5, dhai = 2.5, paune = −¼ (paune teen = 2.75). Hindko/Urdu forms like "chhiyasi sau assi" = 8,680, "ikkis sau" = 2,100. Amounts may be said in parts ("saat hazaar chaar sau pachaas" = 7,450).
+0. Use only what the text says. Never make up a row, and never fill a missing quantity or amount from the examples: leave it null and say so in doubt. Use the product list only to recognise names in the text.
+1. One row per sale read, in the order read. Never merge or skip rows. The same product read twice gives two rows.
+2. product_id must come from the product list. Use the "also called" words and sound-alike spellings (shatar/gaatar/garder → Gader). If unsure between two products, choose the likelier one and explain in doubt. If it matches nothing, product_id = null and doubt says what was read.
+3. qty is in the product's own unit (bags, kg, feet, pieces…) — the recent examples show what is normal. amount is the TOTAL rupees for the row, not the price per unit. If a rate is given instead of a total ("… ke hisaab se", "rate …", "fi bori …"), set amount = qty × rate and say so in doubt.
+4. Spoken numbers: sau = 100, hazaar = 1,000, lakh = 100,000, aadha = 0.5, sawa = +¼ (sawa do = 2.25, sawa sau = 125), derh = 1.5, dhai = 2.5, paune = −¼ (paune teen = 2.75). "chhiyasi sau assi" = 8,680, "ikkis sau" = 2,100, "10 ہزار آٹھ سو" = 10,800.
 5. If the speaker corrects something ("nahi", "sorry", "galat", "cancel", "ye hata do"), use only the corrected value; drop a row that is cancelled.
-6. Compare amount ÷ qty with the product's usual rate. If it is far off (more than about 25%), or qty and amount may be swapped or misheard, still give your best reading and write a short doubt.
-7. doubt is null when you are confident. Otherwise one short English sentence, e.g. "Rs 1,200/bag but usual is 1,490 — check qty".
-8. heard: that row's words as spoken, in Roman Urdu (Latin letters).
+6. Only add a rate doubt when amount ÷ qty is more than 25% away from the product's usual rate (the app also checks rates), or when qty and amount look swapped.
+7. doubt is null when you are confident. Otherwise one short English sentence.
+8. heard: that row's words from the text, written in Roman Urdu (Latin letters), e.g. "cement pakistan, 5 bori, 7,450".
 9. date: if the speaker says which date the sales are for, give it as YYYY-MM-DD (the register is for today or a past day; use today's year unless another is said), else null.
 10. said_total: if the speaker says the day's total, that number, else null.
-11. transcript: everything said, in Roman Urdu. Ignore greetings and side talk when making rows.`;
+11. transcript: the whole text written in Roman Urdu (Latin letters), keeping numbers as digits.`;
 
 const SCHEMA = {
   type: 'OBJECT',
   properties: {
-    speech: { type: 'BOOLEAN' },
     transcript: { type: 'STRING' },
     date: { type: 'STRING', nullable: true },
     said_total: { type: 'NUMBER', nullable: true },
@@ -214,8 +213,8 @@ const SCHEMA = {
       },
     },
   },
-  required: ['speech', 'transcript', 'date', 'said_total', 'lines'],
-  propertyOrdering: ['speech', 'transcript', 'date', 'said_total', 'lines'],
+  required: ['transcript', 'date', 'said_total', 'lines'],
+  propertyOrdering: ['transcript', 'date', 'said_total', 'lines'],
 };
 
 const num = v => Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 });
@@ -250,6 +249,25 @@ export async function productContext() {
 
 const MIME = { 'audio/webm': 'audio/webm', 'audio/ogg': 'audio/ogg', 'audio/mp4': 'audio/m4a', 'audio/x-m4a': 'audio/m4a', 'audio/m4a': 'audio/m4a', 'audio/aac': 'audio/aac', 'audio/mpeg': 'audio/mpeg', 'audio/wav': 'audio/wav' };
 
+// Step 1: write down what was said with Google's speech-to-text model. It writes
+// nothing for silence or noise, so no rows can be invented from a bad recording.
+const TRANSCRIBE = ['gemini-3.5-transcribe', 'gemini-transcribe-1'];
+async function transcribe(audio, type) {
+  let last;
+  for (const m of TRANSCRIBE) {
+    const t0 = Date.now();
+    const r = await gfetch(`/models/${m}:generateContent`, { method: 'POST', body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ inline_data: { mime_type: type, data: audio } }, { text: 'Transcribe exactly what is said. If nobody speaks, reply with nothing.' }] }],
+    }) }, 40000).catch(e => e);
+    console.log(`transcribe ${m}: ${r instanceof Error ? r.message : r.status} in ${Date.now() - t0} ms`);
+    if (r instanceof Error) { last = r; continue; }
+    if (!r.ok) { last = await gError(r); if (last.retryNext || r.status === 400) continue; throw last; }
+    const j = await r.json();
+    return { model: m, text: (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('').trim() };
+  }
+  throw last || new HttpError(502, 'Google could not write down the recording.');
+}
+
 export async function readSales({ audio, mime, today }, { only = null } = {}) {
   if (!geminiReady()) throw new HttpError(503, 'Voice entry is not set up yet: GEMINI_API_KEY is missing in Vercel.');
   if (typeof audio !== 'string' || audio.length < 200) throw new HttpError(400, 'The recording is empty. Hold the phone closer and try again.');
@@ -258,24 +276,23 @@ export async function readSales({ audio, mime, today }, { only = null } = {}) {
   if (!type) throw new HttpError(400, 'This browser recorded audio in a format Gemini can\'t read.');
   const day = /^\d{4}-\d{2}-\d{2}$/.test(today || '') ? today : new Date().toISOString().slice(0, 10);
 
-  const ctx = await productContext();
+  const [heard, ctx] = await Promise.all([transcribe(audio, type), productContext()]);
+  if (!heard.text || heard.text.replace(/[\s.,،۔!?-]/g, '').length < 3) {
+    return { model: heard.model, lines: [], date: null, saidTotal: null, transcript: '', noSpeech: true };
+  }
   const { model, json } = await generate({
     systemInstruction: { parts: [{ text: SYSTEM }] },
     contents: [{ role: 'user', parts: [
-      { inline_data: { mime_type: type, data: audio } },
-      { text: `Today is ${day}.\n\nProducts (id | name | also called | usual rate | recent sales as qty → total):\n${ctx.text}\n\nMake the sale rows from the recording.` },
+      { text: `Today is ${day}.\n\nProducts (id | name | also called | usual rate | recent sales as qty → total):\n${ctx.text}\n\nThe register as read aloud and written down:\n"""\n${heard.text.slice(0, 20000)}\n"""\n\nMake the sale rows.` },
     ] }],
     generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA, maxOutputTokens: 16384 },
-  }, { only });
+  }, { only, budget: 70000 });
 
   const cand = json.candidates?.[0];
   const text = cand?.content?.parts?.map(p => p.text || '').join('') || '';
   if (!text) throw new HttpError(502, cand?.finishReason === 'SAFETY' ? 'Gemini would not read this recording.' : 'Gemini sent back nothing.');
   let out; try { out = JSON.parse(text); } catch { throw new HttpError(502, 'Gemini\'s answer was cut off — if the recording was long, record in two parts.'); }
 
-  if (out.speech === false || !String(out.transcript || '').trim()) {
-    return { model, lines: [], date: null, saidTotal: null, transcript: '', noSpeech: true, raw: only ? out : undefined };
-  }
   const pos = v => (typeof v === 'number' && isFinite(v) && v > 0 ? Math.round(v * 1000) / 1000 : null);
   const lines = (Array.isArray(out.lines) ? out.lines : []).slice(0, 50).map(l => {
     const known = Number.isInteger(l.product_id) && ctx.ids.has(l.product_id);
@@ -289,10 +306,11 @@ export async function readSales({ audio, mime, today }, { only = null } = {}) {
     };
   });
   return {
-    model,
+    model: `${heard.model} + ${model}`,
     lines,
     date: /^\d{4}-\d{2}-\d{2}$/.test(out.date || '') ? out.date : null,
     saidTotal: pos(out.said_total),
-    transcript: String(out.transcript || '').slice(0, 8000),
+    transcript: String(out.transcript || heard.text).slice(0, 8000),
+    original: heard.text.slice(0, 8000),
   };
 }
