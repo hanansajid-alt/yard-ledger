@@ -27,8 +27,13 @@ darwaza, gate, door = Gate/Door`;
 // Google renames models often, so ask Google which ones this key can use and
 // take the newest plain "Flash" model. GEMINI_MODEL in Vercel overrides this.
 let models = null, modelsAt = 0;
-async function gfetch(path, opts = {}) {
-  return fetch(BASE + path, { ...opts, headers: { 'x-goog-api-key': process.env.GEMINI_API_KEY, 'Content-Type': 'application/json', ...(opts.headers || {}) } });
+async function gfetch(path, opts = {}, ms = 20000) {
+  try {
+    return await fetch(BASE + path, { ...opts, signal: AbortSignal.timeout(ms), headers: { 'x-goog-api-key': process.env.GEMINI_API_KEY, 'Content-Type': 'application/json', ...(opts.headers || {}) } });
+  } catch (e) {
+    if (e.name === 'TimeoutError' || e.name === 'AbortError') throw Object.assign(new HttpError(504, 'Google took too long to answer.'), { retryNext: true, timeout: true });
+    throw Object.assign(new HttpError(502, 'Could not reach Google Gemini.'), { retryNext: true });
+  }
 }
 function rank(name) {
   // gemini-3.8-flash → [3.8, 3]; preview / lite rank lower
@@ -39,7 +44,7 @@ function rank(name) {
 export async function modelList() {
   if (process.env.GEMINI_MODEL) return [process.env.GEMINI_MODEL];
   if (models && Date.now() - modelsAt < 6 * 3600e3) return models;
-  const r = await gfetch('/models?pageSize=1000');
+  const r = await gfetch('/models?pageSize=1000', {}, 15000);
   if (!r.ok) throw await gError(r);
   const j = await r.json();
   const names = (j.models || [])
@@ -62,24 +67,42 @@ async function gError(r) {
   return new HttpError(502, 'Gemini error: ' + (msg || r.status));
 }
 
-// Call generateContent, moving to the next model if one is busy, missing or over its limit.
-async function generate(body) {
-  const list = await modelList();
+// Call generateContent, moving to the next model if one is busy, missing, slow or over its limit.
+// Vercel stops the function after 120 s, so the whole thing stays under about 105 s.
+// Thinking is kept low: reading a register needs care, not long reasoning, and it is much faster.
+function thinking(model) {
+  if (/^gemini-2\.5/.test(model)) return { thinkingBudget: 1024 };
+  if (/^gemini-[3-9]/.test(model)) return { thinkingLevel: 'low' };
+  return null;
+}
+async function generate(body, { budget = 105000 } = {}) {
+  const t0 = Date.now(), list = await modelList();
   let last;
   for (const m of list) {
-    const r = await gfetch(`/models/${m}:generateContent`, { method: 'POST', body: JSON.stringify(body) });
-    if (r.ok) return { model: m, json: await r.json() };
+    const left = budget - (Date.now() - t0);
+    if (left < 15000) break;
+    const th = thinking(m);
+    let b = th ? { ...body, generationConfig: { ...(body.generationConfig || {}), thinkingConfig: th } } : body;
+    let r = await gfetch(`/models/${m}:generateContent`, { method: 'POST', body: JSON.stringify(b) }, left - 3000).catch(e => e);
+    if (!(r instanceof Error) && r.status === 400 && th) {
+      // this model does not take that thinking setting: ask again without it
+      const peek = await r.clone().json().catch(() => ({}));
+      if (/think/i.test(peek.error?.message || '')) r = await gfetch(`/models/${m}:generateContent`, { method: 'POST', body: JSON.stringify(body) }, budget - (Date.now() - t0) - 3000).catch(e => e);
+    }
+    console.log(`gemini ${m}: ${r instanceof Error ? r.message : r.status} in ${Date.now() - t0} ms`);
+    if (r instanceof Error) { last = r; if (r.retryNext) continue; throw r; }
+    if (r.ok) return { model: m, json: await r.json(), ms: Date.now() - t0 };
     last = await gError(r);
     if (!last.retryNext) throw last;
   }
-  throw last;
+  throw last || new HttpError(504, 'Google took too long to answer.');
 }
 
 export async function testGemini() {
   if (!geminiReady()) throw new HttpError(400, 'GEMINI_API_KEY is not set in Vercel yet.');
-  const { model, json } = await generate({ contents: [{ role: 'user', parts: [{ text: 'Reply with the single word: ready' }] }] });
+  const { model, json, ms } = await generate({ contents: [{ role: 'user', parts: [{ text: 'Reply with the single word: ready' }] }] }, { budget: 45000 });
   const text = json.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim();
-  return { model, reply: text || '' };
+  return { model, reply: text || '', ms, models: await modelList() };
 }
 
 // ---------- what Gemini is told ----------
@@ -172,7 +195,7 @@ export async function readSales({ audio, mime, today }) {
       { inline_data: { mime_type: type, data: audio } },
       { text: `Today is ${day}.\n\nProducts (id | name | also called | usual rate | recent sales as qty → total):\n${ctx.text}\n\nMake the sale rows from the recording.` },
     ] }],
-    generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA },
+    generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA, maxOutputTokens: 16384 },
   });
 
   const cand = json.candidates?.[0];
