@@ -41,20 +41,29 @@ function rank(name) {
   if (!m) return null;
   return parseFloat(m[1]) + (m[2] ? 0 : 1000) + (m[3] ? 0 : 500);
 }
+// Tried first, in this order, when Google offers them. On 28 Dec 2026 the newest
+// models (3.5–3.8 Flash) kept timing out or saying "high demand" on the free tier,
+// while these two answered in under a second.
+const PREFERRED = ['gemini-3-flash-preview', 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.1-flash-lite'];
+const cooldown = new Map(); // model → time until which it is skipped after failing
+let lastGood = null;
 export async function modelList() {
   if (process.env.GEMINI_MODEL) return [process.env.GEMINI_MODEL];
-  if (models && Date.now() - modelsAt < 6 * 3600e3) return models;
-  const r = await gfetch('/models?pageSize=1000', {}, 15000);
-  if (!r.ok) throw await gError(r);
-  const j = await r.json();
-  const names = (j.models || [])
-    .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
-    .map(m => m.name.replace(/^models\//, ''))
-    .filter(n => rank(n) !== null)
-    .sort((a, b) => rank(b) - rank(a));
-  if (!names.length) throw new HttpError(502, 'Google did not offer a Gemini Flash model for this key.');
-  models = names.slice(0, 4); modelsAt = Date.now();
-  return models;
+  if (!models || Date.now() - modelsAt > 6 * 3600e3) {
+    const r = await gfetch('/models?pageSize=1000', {}, 15000);
+    if (!r.ok) throw await gError(r);
+    const j = await r.json();
+    const names = (j.models || [])
+      .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+      .map(m => m.name.replace(/^models\//, ''));
+    const flash = names.filter(n => rank(n) !== null).sort((a, b) => rank(b) - rank(a));
+    models = [...PREFERRED.filter(n => names.includes(n)), ...flash.filter(n => !PREFERRED.includes(n))];
+    if (!models.length) throw new HttpError(502, 'Google did not offer a Gemini Flash model for this key.');
+    modelsAt = Date.now();
+  }
+  const ok = models.filter(m => !(cooldown.get(m) > Date.now()));
+  const list = ok.length ? ok : models;
+  return lastGood && list.includes(lastGood) ? [lastGood, ...list.filter(m => m !== lastGood)] : list;
 }
 
 async function gError(r) {
@@ -78,22 +87,24 @@ function thinking(model) {
 async function generate(body, { budget = 105000 } = {}) {
   const t0 = Date.now(), list = await modelList();
   let last;
-  for (const m of list) {
+  for (const [i, m] of list.slice(0, 4).entries()) {
     const left = budget - (Date.now() - t0);
     if (left < 15000) break;
+    const wait = i === 0 ? Math.min(left - 3000, 55000) : left - 3000;
     const th = thinking(m);
     let b = th ? { ...body, generationConfig: { ...(body.generationConfig || {}), thinkingConfig: th } } : body;
-    let r = await gfetch(`/models/${m}:generateContent`, { method: 'POST', body: JSON.stringify(b) }, left - 3000).catch(e => e);
+    let r = await gfetch(`/models/${m}:generateContent`, { method: 'POST', body: JSON.stringify(b) }, wait).catch(e => e);
     if (!(r instanceof Error) && r.status === 400 && th) {
       // this model does not take that thinking setting: ask again without it
       const peek = await r.clone().json().catch(() => ({}));
       if (/think/i.test(peek.error?.message || '')) r = await gfetch(`/models/${m}:generateContent`, { method: 'POST', body: JSON.stringify(body) }, budget - (Date.now() - t0) - 3000).catch(e => e);
     }
     console.log(`gemini ${m}: ${r instanceof Error ? r.message : r.status} in ${Date.now() - t0} ms`);
-    if (r instanceof Error) { last = r; if (r.retryNext) continue; throw r; }
-    if (r.ok) return { model: m, json: await r.json(), ms: Date.now() - t0 };
+    if (r instanceof Error) { last = r; if (r.retryNext) { cooldown.set(m, Date.now() + 15 * 60000); continue; } throw r; }
+    if (r.ok) { lastGood = m; cooldown.delete(m); return { model: m, json: await r.json(), ms: Date.now() - t0 }; }
     last = await gError(r);
     if (!last.retryNext) throw last;
+    cooldown.set(m, Date.now() + 15 * 60000);
   }
   throw last || new HttpError(504, 'Google took too long to answer.');
 }
