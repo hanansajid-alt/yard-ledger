@@ -8,6 +8,8 @@ export default route({
   GET: async (req) => { needAdmin(req); return diagnose(String(getQuery(req).models || '').split(',').map(x => x.trim()).filter(x => /^[\w.-]+$/.test(x))); },
   POST: async (req, res, body) => {
     if (body.speak) { needAdmin(req); return speak(String(body.speak).slice(0, 3000)); }
-    return readSales(body);
+    // admin testing: force one model with body.model
+    const only = req.role === 'admin' && /^[\w.-]+$/.test(body.model || '') ? body.model : null;
+    return readSales(body, { only });
   },
 });

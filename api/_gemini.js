@@ -84,8 +84,8 @@ function thinking(model) {
   if (/^gemini-[3-9]/.test(model)) return { thinkingLevel: 'low' };
   return null;
 }
-async function generate(body, { budget = 105000 } = {}) {
-  const t0 = Date.now(), list = await modelList();
+async function generate(body, { budget = 105000, only = null } = {}) {
+  const t0 = Date.now(), list = only ? [only] : await modelList();
   let last;
   for (const [i, m] of list.slice(0, 4).entries()) {
     const left = budget - (Date.now() - t0);
@@ -238,7 +238,7 @@ export async function productContext() {
 
 const MIME = { 'audio/webm': 'audio/webm', 'audio/ogg': 'audio/ogg', 'audio/mp4': 'audio/m4a', 'audio/x-m4a': 'audio/m4a', 'audio/m4a': 'audio/m4a', 'audio/aac': 'audio/aac', 'audio/mpeg': 'audio/mpeg', 'audio/wav': 'audio/wav' };
 
-export async function readSales({ audio, mime, today }) {
+export async function readSales({ audio, mime, today }, { only = null } = {}) {
   if (!geminiReady()) throw new HttpError(503, 'Voice entry is not set up yet: GEMINI_API_KEY is missing in Vercel.');
   if (typeof audio !== 'string' || audio.length < 200) throw new HttpError(400, 'The recording is empty. Hold the phone closer and try again.');
   if (audio.length > 4_000_000) throw new HttpError(413, 'The recording is too long. Record up to about 8 minutes at a time.');
@@ -254,7 +254,7 @@ export async function readSales({ audio, mime, today }) {
       { text: `Today is ${day}.\n\nProducts (id | name | also called | usual rate | recent sales as qty → total):\n${ctx.text}\n\nMake the sale rows from the recording.` },
     ] }],
     generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA, maxOutputTokens: 16384 },
-  });
+  }, { only });
 
   const cand = json.candidates?.[0];
   const text = cand?.content?.parts?.map(p => p.text || '').join('') || '';
@@ -262,7 +262,7 @@ export async function readSales({ audio, mime, today }) {
   let out; try { out = JSON.parse(text); } catch { throw new HttpError(502, 'Gemini\'s answer was cut off — if the recording was long, record in two parts.'); }
 
   if (out.speech === false || !String(out.transcript || '').trim()) {
-    return { model, lines: [], date: null, saidTotal: null, transcript: '', noSpeech: true };
+    return { model, lines: [], date: null, saidTotal: null, transcript: '', noSpeech: true, raw: only ? out : undefined };
   }
   const pos = v => (typeof v === 'number' && isFinite(v) && v > 0 ? Math.round(v * 1000) / 1000 : null);
   const lines = (Array.isArray(out.lines) ? out.lines : []).slice(0, 50).map(l => {
