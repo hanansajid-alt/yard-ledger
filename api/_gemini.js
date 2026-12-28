@@ -84,8 +84,8 @@ function thinking(model) {
   if (/^gemini-[3-9]/.test(model)) return { thinkingLevel: 'low' };
   return null;
 }
-async function generate(body, { budget = 105000, only = null } = {}) {
-  const t0 = Date.now(), list = only ? [only] : await modelList();
+async function generate(body, { budget = 105000 } = {}) {
+  const t0 = Date.now(), list = await modelList();
   let last;
   for (const [i, m] of list.slice(0, 4).entries()) {
     const left = budget - (Date.now() - t0);
@@ -107,36 +107,6 @@ async function generate(body, { budget = 105000, only = null } = {}) {
     cooldown.set(m, Date.now() + 15 * 60000);
   }
   throw last || new HttpError(504, 'Google took too long to answer.');
-}
-
-// Admin test helper: what a model writes down for a recording, with a plain "transcribe" prompt.
-export async function transcribeWith(model, audio, mime) {
-  const type = MIME[String(mime || '').split(';')[0].trim().toLowerCase()];
-  const t0 = Date.now();
-  const r = await gfetch(`/models/${model}:generateContent`, { method: 'POST', body: JSON.stringify({
-    contents: [{ role: 'user', parts: [{ inline_data: { mime_type: type, data: audio } }, { text: 'Transcribe exactly what is said. If nobody speaks, reply with nothing.' }] }],
-  }) }, 60000).catch(e => e);
-  if (r instanceof Error) return { error: r.message, ms: Date.now() - t0 };
-  const j = await r.json().catch(() => ({}));
-  return { status: r.status, ms: Date.now() - t0, text: j.candidates?.[0]?.content?.parts?.map(p => p.text || '').join(''), error: j.error?.message };
-}
-
-// Admin test helper: make a spoken recording of a register with Gemini text-to-speech.
-export async function speak(text) {
-  const tts = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts', 'gemini-3.1-flash-tts-preview', 'gemini-2.5-flash-preview-tts'];
-  let last;
-  for (const m of tts) {
-    const r = await gfetch(`/models/${m}:generateContent`, { method: 'POST', body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ text }] }],
-      generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Charon' } } } },
-    }) }, 60000).catch(e => e);
-    if (r instanceof Error) { last = r.message; continue; }
-    const j = await r.json().catch(() => ({}));
-    const part = j.candidates?.[0]?.content?.parts?.find(p => p.inlineData || p.inline_data);
-    if (r.ok && part) { const d = part.inlineData || part.inline_data; return { model: m, mime: d.mimeType || d.mime_type, data: d.data }; }
-    last = `${m}: ${r.status} ${j.error?.message || ''}`.slice(0, 200);
-  }
-  throw new HttpError(502, 'Text-to-speech failed: ' + last);
 }
 
 // Step-by-step check for the admin: how long listing the models takes and what each model answers.
@@ -268,7 +238,7 @@ async function transcribe(audio, type) {
   throw last || new HttpError(502, 'Google could not write down the recording.');
 }
 
-export async function readSales({ audio, mime, today }, { only = null } = {}) {
+export async function readSales({ audio, mime, today }) {
   if (!geminiReady()) throw new HttpError(503, 'Voice entry is not set up yet: GEMINI_API_KEY is missing in Vercel.');
   if (typeof audio !== 'string' || audio.length < 200) throw new HttpError(400, 'The recording is empty. Hold the phone closer and try again.');
   if (audio.length > 4_000_000) throw new HttpError(413, 'The recording is too long. Record up to about 8 minutes at a time.');
@@ -286,7 +256,7 @@ export async function readSales({ audio, mime, today }, { only = null } = {}) {
       { text: `Today is ${day}.\n\nProducts (id | name | also called | usual rate | recent sales as qty → total):\n${ctx.text}\n\nThe register as read aloud and written down:\n"""\n${heard.text.slice(0, 20000)}\n"""\n\nMake the sale rows.` },
     ] }],
     generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA, maxOutputTokens: 16384 },
-  }, { only, budget: 70000 });
+  }, { budget: 70000 });
 
   const cand = json.candidates?.[0];
   const text = cand?.content?.parts?.map(p => p.text || '').join('') || '';
