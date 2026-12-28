@@ -1181,11 +1181,13 @@ function applyVoice(r) {
   const added = r.lines.map(l => ({p: l.productId ? String(l.productId) : '', q: l.qty ?? '', a: l.amount ?? '', v: {heard: l.heard, doubt: l.doubt}}));
   rows = [...keep, ...added];
   let dateNote = '';
+  // A date said aloud goes into the date box (keeping a time already chosen).
   if (r.date) {
-    const cur = $('#saleAt').value.slice(0, 10);
-    if (!cur) { $('#saleAt').value = r.date + 'T12:31'; dateNote = `Sale date set to ${fmtD(r.date)} because you said it — change it above if wrong.`; }
-    else if (cur !== r.date) dateNote = `⚠ You said ${fmtD(r.date)} but the date box says ${fmtD(cur)}. Check the date above.`;
-  }
+    const cur = $('#saleAt').value;
+    $('#saleAt').value = r.date + 'T' + (cur.slice(11, 16) || '12:31');
+    dateNote = !cur ? `Sale date set to ${fmtD(r.date)} because you said it — change it above if wrong.`
+      : cur.slice(0, 10) !== r.date ? `⚠ Sale date changed from ${fmtD(cur)} to ${fmtD(r.date)} because you said it — check it above.` : '';
+  } else if (!$('#saleAt').value) dateNote = '⚠ No date was heard, so the sales will be saved with today\'s date and time. Pick the date above if they are for another day.';
   const sum = added.reduce((t, x) => t + (+x.a || 0), 0);
   const flagged = added.filter(x => x.v.doubt || !x.p).length;
   let totNote = '';

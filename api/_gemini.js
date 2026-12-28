@@ -157,7 +157,7 @@ Rules:
 6. Only add a rate doubt when amount ÷ qty is more than 25% away from the product's usual rate (the app also checks rates), or when qty and amount look swapped.
 7. doubt is null when you are confident. Otherwise one short English sentence.
 8. heard: that row's words from the text, written in Roman Urdu (Latin letters), e.g. "cement pakistan, 5 bori, 7,450".
-9. date: if the speaker says which date the sales are for, give it as YYYY-MM-DD (the register is for today or a past day; use today's year unless another is said), else null.
+9. date: if the speaker says which date the sales are for, give it as YYYY-MM-DD, else null. The register is always for today or a past day. If only the day is said ("27 ki sale", "sattais tareekh", "27 تاریخ"), use the latest such day that is not after today (this month, or last month if that day has not come yet this month). "aaj ki sale" = today, "kal ki sale" = yesterday, "parson" = 2 days ago. Use today's year unless another is said (December dates said in January are last year).
 10. said_total: if the speaker says the day's total, that number, else null.
 11. transcript: the whole text written in Roman Urdu (Latin letters), keeping numbers as digits.`;
 
@@ -219,6 +219,29 @@ export async function productContext() {
 
 const MIME = { 'audio/webm': 'audio/webm', 'audio/ogg': 'audio/ogg', 'audio/mp4': 'audio/m4a', 'audio/x-m4a': 'audio/m4a', 'audio/m4a': 'audio/m4a', 'audio/aac': 'audio/aac', 'audio/mpeg': 'audio/mpeg', 'audio/wav': 'audio/wav' };
 
+// If Gemini gives no date, look for one in the text: "27 دسمبر", "27 december", "27 tareekh", "27 ki sale", "kal ki sale".
+const MONTHS = { jan: 1, january: 1, 'جنوری': 1, feb: 2, february: 2, 'فروری': 2, mar: 3, march: 3, 'مارچ': 3, apr: 4, april: 4, 'اپریل': 4, may: 5, 'مئی': 5,
+  jun: 6, june: 6, 'جون': 6, jul: 7, july: 7, 'جولائی': 7, aug: 8, august: 8, 'اگست': 8, sep: 9, september: 9, 'ستمبر': 9, oct: 10, october: 10, 'اکتوبر': 10,
+  nov: 11, november: 11, 'نومبر': 11, dec: 12, december: 12, 'دسمبر': 12 };
+const toDigits = t => t.replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+export function dateFromText(text, today) {
+  const t = toDigits(String(text || '')).toLowerCase().slice(0, 400);
+  const [Y, M, D] = today.split('-').map(Number);
+  const iso = d => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+  const base = Date.UTC(Y, M - 1, D);
+  if (/\b(kal|kul)\s+(ki|ke)\s+sale|کل\s+کی\s+سیل/.test(t)) return iso(new Date(base - 864e5));
+  if (/\bparson\b|پرسوں/.test(t)) return iso(new Date(base - 2 * 864e5));
+  let m = t.match(/(\d{1,2})\s*(?:th|st|nd|rd)?\s*(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|جنوری|فروری|مارچ|اپریل|مئی|جون|جولائی|اگست|ستمبر|اکتوبر|نومبر|دسمبر)/);
+  let day, mon;
+  if (m) { day = +m[1]; mon = MONTHS[m[2]] || MONTHS[m[2].slice(0, 3)]; }
+  else if ((m = t.match(/(\d{1,2})\s*(?:tareekh|tarikh|tareek|tarik|تاریخ|ki sale|ke sale|کی سیل)/))) { day = +m[1]; mon = day <= D ? M : M - 1; }
+  let y = Y; if (mon === 0) { mon = 12; y--; }
+  if (!day || !mon || day > 31) return null;
+  if (Date.UTC(y, mon - 1, day) > base) y--;          // never a future date
+  const d = new Date(Date.UTC(y, mon - 1, day));
+  return d.getUTCDate() === day ? iso(d) : null;
+}
+
 // Step 1: write down what was said with Google's speech-to-text model. It writes
 // nothing for silence or noise, so no rows can be invented from a bad recording.
 const TRANSCRIBE = ['gemini-3.5-transcribe', 'gemini-transcribe-1'];
@@ -238,15 +261,15 @@ async function transcribe(audio, type) {
   throw last || new HttpError(502, 'Google could not write down the recording.');
 }
 
-export async function readSales({ audio, mime, today }) {
+export async function readSales({ audio, mime, today }, { textOnly = null } = {}) {
   if (!geminiReady()) throw new HttpError(503, 'Voice entry is not set up yet: GEMINI_API_KEY is missing in Vercel.');
-  if (typeof audio !== 'string' || audio.length < 200) throw new HttpError(400, 'The recording is empty. Hold the phone closer and try again.');
+  if (!textOnly && (typeof audio !== 'string' || audio.length < 200)) throw new HttpError(400, 'The recording is empty. Hold the phone closer and try again.');
   if (audio.length > 4_000_000) throw new HttpError(413, 'The recording is too long. Record up to about 8 minutes at a time.');
-  const type = MIME[String(mime || '').split(';')[0].trim().toLowerCase()];
+  const type = textOnly ? 'text' : MIME[String(mime || '').split(';')[0].trim().toLowerCase()];
   if (!type) throw new HttpError(400, 'This browser recorded audio in a format Gemini can\'t read.');
   const day = /^\d{4}-\d{2}-\d{2}$/.test(today || '') ? today : new Date().toISOString().slice(0, 10);
 
-  const [heard, ctx] = await Promise.all([transcribe(audio, type), productContext()]);
+  const [heard, ctx] = await Promise.all([textOnly ? { model: 'text', text: String(textOnly).slice(0, 20000) } : transcribe(audio, type), productContext()]);
   if (!heard.text || heard.text.replace(/[\s.,،۔!?-]/g, '').length < 3) {
     return { model: heard.model, lines: [], date: null, saidTotal: null, transcript: '', noSpeech: true };
   }
@@ -278,7 +301,7 @@ export async function readSales({ audio, mime, today }) {
   return {
     model: `${heard.model} + ${model}`,
     lines,
-    date: /^\d{4}-\d{2}-\d{2}$/.test(out.date || '') ? out.date : null,
+    date: (/^\d{4}-\d{2}-\d{2}$/.test(out.date || '') && out.date <= day ? out.date : null) || dateFromText(heard.text, day) || dateFromText(out.transcript, day),
     saidTotal: pos(out.said_total),
     transcript: String(out.transcript || heard.text).slice(0, 8000),
     original: heard.text.slice(0, 8000),

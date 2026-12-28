@@ -6,5 +6,6 @@ import { readSales, diagnose } from './_gemini.js';
 
 export default route({
   GET: async (req) => { needAdmin(req); return diagnose(String(getQuery(req).models || '').split(',').map(x => x.trim()).filter(x => /^[\w.-]+$/.test(x))); },
-  POST: async (req, res, body) => readSales(body),
+  // admin testing: body.text reads typed text instead of a recording
+  POST: async (req, res, body) => readSales(body, { textOnly: req.role === 'admin' && body.text ? body.text : null }),
 });
