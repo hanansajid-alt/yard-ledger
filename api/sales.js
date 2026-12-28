@@ -86,7 +86,7 @@ export default route({
       vals.push(d); sets.push(`sold_at = $${vals.length}`);
     }
     if (!sets.length) throw new HttpError(400, 'Nothing to change');
-    const r = await query(`UPDATE sales SET ${sets.join(', ')} WHERE id = $1 AND ${LOCK_SQL} RETURNING id`, vals);
+    const r = await query(`UPDATE sales SET ${sets.join(', ')} WHERE id = $1 AND kind = 'sale' AND ${LOCK_SQL} RETURNING id`, vals);
     if (!r.rowCount) {
       const e = await query(`SELECT 1 FROM sales WHERE id = $1`, [id]);
       throw new HttpError(e.rowCount ? 409 : 404, e.rowCount ? lockedMsg('sale') : 'Sale not found');
@@ -104,13 +104,13 @@ export default route({
     if (!ids.length) throw new HttpError(400, 'No sale given');
     if (ids.length > 500) throw new HttpError(400, 'Too many sales at once (500 max)');
     return tx(async c => {
-      const found = await c.query(`SELECT id, ${LOCK_SQL} AS open FROM sales WHERE id = ANY($1::int[]) FOR UPDATE`, [ids]);
+      const found = await c.query(`SELECT id, ${LOCK_SQL} AS open FROM sales WHERE id = ANY($1::int[]) AND kind = 'sale' FOR UPDATE`, [ids]);
       if (!found.rowCount) throw new HttpError(404, 'Sale not found');
       const locked = found.rows.filter(r => !r.open).length;
       if (locked) throw new HttpError(409, locked === 1 && ids.length === 1 ? lockedMsg('sale')
         : `${locked} of these sales ${locked === 1 ? 'is' : 'are'} past the edit time and locked. Nothing was deleted.`);
       const pids = await c.query(`SELECT DISTINCT product_id FROM sales WHERE id = ANY($1::int[])`, [ids]);
-      const r = await c.query(`DELETE FROM sales WHERE id = ANY($1::int[])`, [ids]);
+      const r = await c.query(`DELETE FROM sales WHERE id = ANY($1::int[]) AND kind = 'sale'`, [ids]);
       // Units that came back may cover sales saved without stock.
       for (const p of pids.rows) await settleShort(c, p.product_id);
       return { ok: true, deleted: r.rowCount };

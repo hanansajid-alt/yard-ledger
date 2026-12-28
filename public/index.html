@@ -234,6 +234,9 @@ nav.tabs a[aria-current]{color:var(--ink);border-bottom-color:var(--yellow)}
 @media(max-width:640px){.srow{grid-template-columns:1fr 1fr 44px}.srow>div:first-child{grid-column:1/-1}.srow .lbl{display:block}}
 .saleacts{display:flex;gap:12px;flex-wrap:wrap;margin-top:16px}
 .saletotal{margin-left:auto;align-self:center;font:500 15px var(--mono)}
+.fixgrid{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px;margin:10px 0}.fixgrid .wide{grid-column:1/-1}
+@media(max-width:640px){.fixgrid{grid-template-columns:1fr 1fr}.fixgrid>div:first-child{grid-column:1/-1}}
+.fxinfo{font-size:16px;font-weight:600;min-height:1.4em;margin:4px 0 12px}
 .srow .info{white-space:pre-line;font:14px/1.5 var(--sans);margin-top:0}
 .srow.flag{background:var(--warnbg);box-shadow:0 0 0 8px var(--warnbg);border-left:4px solid #c9952a;border-radius:2px}
 .voice{display:flex;gap:10px;flex-wrap:wrap;align-items:center;border:1.5px dashed var(--line);padding:12px 14px;margin:0 0 16px;border-radius:4px}
@@ -301,6 +304,19 @@ tfoot td{font-weight:600;border-top:2px solid var(--ink)}
 <!-- ================= STOCK CHECK (simple list for checking the shop by hand) ================= -->
 <section class="view" id="v-check" hidden>
   <div class="sechead"><h2>Stock check</h2><span class="sp"></span><span class="count" id="chkCount"></span></div>
+  <form class="panel adminonly" id="fixForm" autocomplete="off" hidden>
+    <h2>Fix stock after counting</h2>
+    <p class="small">Count a product in the shop and type the number. If it is less than the app shows, the missing units are taken out of stock at their average purchase price and shown as a loss in Monthly. Nothing is deleted: you can undo a fix any time below, for example when missing bags turn out to be a credit sale (enter that sale on its real date, then undo or redo the fix).</p>
+    <div class="fixgrid">
+      <div><label class="lbl" for="fxProd">Product</label><select id="fxProd" required></select></div>
+      <div><label class="lbl" for="fxCount">Counted in shop</label><input id="fxCount" type="number" inputmode="decimal" step="any" min="0" required></div>
+      <div><label class="lbl" for="fxDate">Date of count</label><input id="fxDate" type="date" required></div>
+      <div class="wide"><label class="lbl" for="fxReason">Reason / note (optional)</label><input id="fxReason" maxlength="160" placeholder="e.g. counted after closing, difference not found yet"></div>
+    </div>
+    <p class="fxinfo" id="fxInfo"></p>
+    <button class="btn y" id="fxBtn">Fix stock</button>
+  </form>
+  <div id="fixList"></div>
   <div id="chkBody"></div>
 </section>
 
@@ -631,7 +647,7 @@ function avgCosts() {
   const cost = new Map(), ev = new Map();
   const add = (pid, e) => { if (!ev.has(pid)) ev.set(pid, []); ev.get(pid).push(e); };
   for (const b of S.batches) add(b.product_id, {t: b.delivered_on + 'T00:00', k: 0, id: b.id, b});
-  for (const x of S.sales) add(x.product_id, {t: evTime(x), k: 1, id: x.id, s: x});
+  for (const x of [...S.sales, ...(S.adjusts || [])]) add(x.product_id, {t: evTime(x), k: 1, id: x.id, s: x});
   for (const list of ev.values()) {
     list.sort((a, b) => a.t.localeCompare(b.t) || a.k - b.k || a.id - b.id);
     let q = 0, v = 0, avg = 0;
@@ -675,6 +691,9 @@ async function load() {
   try {
     const t0 = Date.now();
     S = await api('data');
+    // Stock fixes (shop counted, units missing) come with the sales but are not sales.
+    S.adjusts = S.sales.filter(s => s.kind === 'adjust');
+    S.sales = S.sales.filter(s => s.kind !== 'adjust');
     if (S.now) clockSkew = Date.parse(S.now) - (t0 + Date.now()) / 2;
     if (S.lockHours) LOCK_H = S.lockHours;
     if ($('#vCodeBox')) $('#vCodeBox').hidden = !S.twoStep;
@@ -912,14 +931,14 @@ function renderMargins() {
 function khaataRows(pid) {
   const ev = [];
   for (const b of D.list) if (b.product_id === pid) ev.push({t: b.delivered_on + 'T00:00', k: 0, id: b.id, b});
-  for (const s of S.sales) if (s.product_id === pid) ev.push({t: ymd(new Date(s.sold_at)) + 'T' + new Date(s.sold_at).toTimeString().slice(0, 8), k: 1, id: s.id, s});
+  for (const s of [...S.sales, ...(S.adjusts || [])]) if (s.product_id === pid) ev.push({t: ymd(new Date(s.sold_at)) + 'T' + new Date(s.sold_at).toTimeString().slice(0, 8), k: 1, id: s.id, s});
   ev.sort((a, b) => a.t.localeCompare(b.t) || a.k - b.k || a.id - b.id);
   let qty = 0, held = 0;
   return ev.map(e => {
     if (e.b) { qty += e.b.qty; held += e.b.total_cost; return {date: e.b.delivered_on, buy: e.b.qty, amt: e.b.total_cost, qty, held, note: 'Batch #' + e.b.id + (e.b.note ? ' · ' + esc(e.b.note) : '')}; }
     const out = D.saleCost.get(e.s.id) || 0;
     qty -= e.s.qty; held -= out;
-    return {date: dayOf(e.s.sold_at), sell: e.s.qty, amt: e.s.amount, qty: r3(qty), held: Math.abs(held) < 0.005 ? 0 : held};
+    return {date: dayOf(e.s.sold_at), sell: e.s.qty, amt: e.s.amount, qty: r3(qty), held: Math.abs(held) < 0.005 ? 0 : held, note: e.s.kind === 'adjust' ? 'Stock fix: missing · ' + esc(e.s.note || '') : ''};
   });
 }
 function renderKhaata() {
@@ -961,7 +980,7 @@ function renderProducts() {
 }
 
 function renderAll() {
-  fillSelects(); fillHeadSelects(); renderStock(); previewRows(); fillBatchFilter(); renderLog(); renderMonthly(); renderExpenses(); renderMargins(); renderKhaata(); renderProducts(); renderCheck();
+  fillSelects(); fillHeadSelects(); renderStock(); previewRows(); fillBatchFilter(); renderLog(); renderMonthly(); renderExpenses(); renderMargins(); renderKhaata(); renderProducts(); renderCheck(); renderFixes();
   // refresh product lists inside sale rows if a product was added
   document.querySelectorAll('#rows select').forEach(sel => {
     if (sel.options.length - 1 !== S.products.length && document.activeElement !== sel) {
@@ -1260,6 +1279,10 @@ document.addEventListener('click', e => {
   const id = +btn.dataset.id, a = btn.dataset.act;
   if (a === 'logsale') openDlg(id);
   else if (a === 'moreclosed') { ui.showAllClosed = true; renderStock(); }
+  else if (a === 'unfix') {
+    if (!confirmed(btn)) return toast('Press Undo again to put these units back as the app had them.');
+    act(btn, async () => { await api(`adjust?id=${id}&type=${btn.dataset.type}`, {method: 'DELETE'}); toast('Stock fix undone'); await load(); });
+  }
   else if (a === 'rmrow') { rows.splice(+btn.dataset.i, 1); if (!rows.length) rows.push({p: '', q: '', a: ''}); renderRows(); }
   else if (a === 'pg') { ui.logPage += +btn.dataset.d; renderLog(); }
   else if (a === 'rename') { renaming = id; renderProducts(); }
@@ -1290,6 +1313,12 @@ const headName = id => S.expenseHeads.find(h => h.id === id)?.name || '—';
 function noCostAmt(m) {
   return S.sales.filter(s => dayOf(s.sold_at).startsWith(m) && r3(s.qty - s.parts.reduce((a, p) => a + p.q, 0)) > 0.0005).reduce((a, s) => a + s.amount, 0);
 }
+// Stock fixes in a month, valued at the average purchase price: missing units are a loss (−), extra units a gain (+).
+function stockFixValue(m) {
+  const lost = (S.adjusts || []).filter(s => dayOf(s.sold_at).startsWith(m)).reduce((a, s) => a + (D.saleCost.get(s.id) || 0), 0);
+  const found = S.batches.filter(b => b.is_adjust && String(b.delivered_on).startsWith(m)).reduce((a, b) => a + b.total_cost, 0);
+  return found - lost;
+}
 function monthDays(m) {
   const [y, mo] = m.split('-').map(Number);
   let last = new Date(y, mo, 0).getDate();
@@ -1306,7 +1335,7 @@ function monthDays(m) {
     if (r3(s.qty - s.parts.reduce((a, p) => a + p.q, 0)) > 0.0005) r.noCost++;
     else r.gp += s.amount - (D.saleCost.get(s.id) || 0);
   }
-  for (const b of S.batches) { const r = days.get(b.delivered_on); if (r) r.stock += b.total_cost; }
+  for (const b of S.batches) { const r = days.get(b.delivered_on); if (r && !b.is_adjust) r.stock += b.total_cost; }
   for (const e of S.expenses) { const r = days.get(e.spent_on); if (r) r.exp += e.amount; }
   return [...days].map(([date, r]) => ({date, ...r, spend: r.stock + r.exp, diff: r.sales - r.stock - r.exp}));
 }
@@ -1316,7 +1345,8 @@ function renderMonthly() {
   const m = inp.value, days = monthDays(m), t = today();
   if (!days.length) { $('#monBody').innerHTML = `<div class="empty"><b>${monthName(m)} hasn't started yet</b>Pick this month or an earlier one.</div>`; return; }
   const tot = days.reduce((a, r) => ({sales: a.sales + r.sales, n: a.n + r.n, stock: a.stock + r.stock, exp: a.exp + r.exp, gp: a.gp + r.gp, noCost: a.noCost + r.noCost}), {sales: 0, n: 0, stock: 0, exp: 0, gp: 0, noCost: 0});
-  const net = tot.gp - tot.exp, noc = tot.noCost ? noCostAmt(m) : 0;
+  const fix = stockFixValue(m);
+  const net = tot.gp - tot.exp + fix, noc = tot.noCost ? noCostAmt(m) : 0;
   const spend = tot.stock + tot.exp, diff = tot.sales - spend;
   const salesDays = days.filter(r => r.n).length;
   const sign = v => `<span class="${v >= 0 ? 'pos' : 'neg'}">${rs(v)}</span>`;
@@ -1344,6 +1374,7 @@ function renderMonthly() {
         <dt>− Cost of the items sold</dt><dd>${rs(tot.sales - noc - tot.gp)}</dd>
         <dt class="eq">= Profit on sales</dt><dd class="eq ${tot.gp >= 0 ? 'pos' : 'neg'}">${rs(tot.gp)}</dd>
         <dt>− Other expenses</dt><dd>${rs(tot.exp)}</dd>
+        ${fix ? `<dt>${fix < 0 ? '− Stock found missing (count)' : '+ Stock found extra (count)'}</dt><dd class="${fix < 0 ? 'neg' : 'pos'}">${rs(Math.abs(fix))}</dd>` : ''}
         <dt class="eq">= Net profit</dt><dd class="eq ${net >= 0 ? 'pos' : 'neg'}">${rs(net)}</dd>
       </dl>
       <p class="verdict">Profit on sales = what customers paid − what those same items cost you (the product's average purchase price). Stock still lying in the shop is not counted as spending here.${tot.noCost ? ` ${tot.noCost} sale${tot.noCost > 1 ? 's were' : ' was'} saved without stock and ${tot.noCost > 1 ? 'are' : 'is'} not in the profit yet.` : ''}</p>
@@ -1569,7 +1600,7 @@ $('#backupBtn').addEventListener('click', e => act(e.currentTarget, async () => 
   const bat = [...S.batches].sort((a, b) => String(a.delivered_on).localeCompare(String(b.delivered_on)) || a.id - b.id);
   const stock = new Map();
   S.batches.forEach(b => stock.set(b.product_id, (stock.get(b.product_id) || 0) + +b.qty));
-  S.sales.forEach(x => stock.set(x.product_id, (stock.get(x.product_id) || 0) - +x.qty));
+  [...S.sales, ...(S.adjusts || [])].forEach(x => stock.set(x.product_id, (stock.get(x.product_id) || 0) - +x.qty));
   const tm = iso => { const d = new Date(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
   const files = [
     {name: 'sales.csv', text: bkCsv(['Sale ID', 'Date', 'Time', 'Product', 'Quantity', 'Total amount (Rs)', 'Rate per unit (Rs)', 'Batches used'],
@@ -1579,7 +1610,7 @@ $('#backupBtn').addEventListener('click', e => act(e.currentTarget, async () => 
     {name: 'expenses.csv', text: bkCsv(['ID', 'Date', 'Head', 'Amount (Rs)', 'Note'],
       [...S.expenses].sort((a, b) => String(a.spent_on).localeCompare(String(b.spent_on))).map(x => [x.id, String(x.spent_on).slice(0, 10), hn(x.head_id), +x.amount, x.note || '']))},
     {name: 'products.csv', text: bkCsv(['ID', 'Product', 'Stock now'], S.products.map(p => [p.id, p.name, r2(stock.get(p.id) || 0)]))},
-    {name: 'backup.json', text: JSON.stringify({app: 'Yard Ledger (Mian)', exportedAt: new Date().toISOString(), products: S.products, batches: S.batches, sales: S.sales, expenseHeads: S.expenseHeads, expenses: S.expenses}, null, 1)},
+    {name: 'backup.json', text: JSON.stringify({app: 'Yard Ledger (Mian)', exportedAt: new Date().toISOString(), products: S.products, batches: S.batches, sales: S.sales, stockFixes: S.adjusts || [], expenseHeads: S.expenseHeads, expenses: S.expenses}, null, 1)},
     {name: 'README.txt', text: `Mian / Yard Ledger backup, made ${fmtT(new Date().toISOString())}.\r\n\r\nsales.csv, deliveries.csv, expenses.csv, products.csv open in Excel, Numbers or Google Sheets.\r\nbackup.json has every row exactly as stored, so the books can be rebuilt from it.\r\nNo passwords or keys are in this file.\r\n\r\n${S.sales.length} sales, ${S.batches.length} deliveries, ${S.expenses.length} expenses, ${S.products.length} products.\r\n`},
   ];
   const a = document.createElement('a');
@@ -1616,10 +1647,67 @@ addEventListener('hashchange', () => { if (location.hash === '#settings' && isAd
 
 // ---------- STOCK CHECK ----------
 // Every product with what is in the shop right now, A to Z.
+// Stock the app shows for one product right now.
+const appStock = pid => r3(S.batches.filter(b => b.product_id === pid).reduce((a, b) => a + b.qty, 0)
+  - [...S.sales, ...(S.adjusts || [])].filter(s => s.product_id === pid).reduce((a, s) => a + s.qty, 0));
+// Average purchase price per unit right now (same moving average as profit).
+function avgUnitCost(pid) {
+  const ev = [...S.batches.filter(b => b.product_id === pid).map(b => ({t: b.delivered_on + 'T00:00', k: 0, b})),
+    ...[...S.sales, ...(S.adjusts || [])].filter(s => s.product_id === pid).map(s => ({t: evTime(s), k: 1, s}))].sort((a, b) => a.t.localeCompare(b.t) || a.k - b.k);
+  let q = 0, v = 0, avg = 0;
+  for (const e of ev) {
+    if (e.b) { if (q <= 0.0005) { q += e.b.qty; avg = e.b.total_cost / e.b.qty; v = Math.max(q, 0) * avg; } else { q += e.b.qty; v += e.b.total_cost; avg = v / q; } }
+    else { q -= e.s.qty; v = Math.max(q, 0) * avg; }
+  }
+  return avg;
+}
+function fixPreview() {
+  const pid = +$('#fxProd').value, c = $('#fxCount').value;
+  if (!pid || c === '') { $('#fxInfo').textContent = pid ? `App shows ${qn(appStock(pid))}.` : ''; $('#fxInfo').className = 'fxinfo'; return; }
+  const st = appStock(pid), d = r3(+c - st), v = Math.abs(d) * avgUnitCost(pid);
+  $('#fxInfo').textContent = !d ? `App shows ${qn(st)} — matches, nothing to fix.`
+    : d < 0 ? `App shows ${qn(st)} → ${qn(-d)} missing. Loss about ${rs(v)} at the average purchase price.`
+    : `App shows ${qn(st)} → ${qn(d)} extra. Gain about ${rs(v)}.`;
+  $('#fxInfo').className = 'fxinfo ' + (d < 0 ? 'neg' : d > 0 ? 'pos' : '');
+}
+function renderFixes() {
+  if (!isAdmin()) { $('#fixForm').hidden = true; $('#fixList').innerHTML = ''; return; }
+  $('#fixForm').hidden = false;
+  const sel = $('#fxProd'), v = sel.value;
+  sel.innerHTML = '<option value="">Select…</option>' + S.products.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  if ([...sel.options].some(o => o.value === v)) sel.value = v;
+  if (!$('#fxDate').value) $('#fxDate').value = today();
+  fixPreview();
+  const name = id => D.pmap.get(id)?.name || '—';
+  const list = [...(S.adjusts || []).map(s => ({type: 'short', id: s.id, date: dayOf(s.sold_at), pid: s.product_id, q: -s.qty, val: -(D.saleCost.get(s.id) || 0), note: s.note})),
+    ...S.batches.filter(b => b.is_adjust).map(b => ({type: 'extra', id: b.id, date: String(b.delivered_on).slice(0, 10), pid: b.product_id, q: b.qty, val: b.total_cost, note: b.note}))]
+    .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+  $('#fixList').innerHTML = !list.length ? '' : `<div class="panel"><h2>Stock fixes</h2><div class="scroll"><table class="stack"><thead><tr><th>Date</th><th>Product</th><th class="r">Change</th><th class="r">Value</th><th>Note</th><th></th></tr></thead><tbody>
+    ${list.map(f => `<tr><td data-l="Date">${fmtD(f.date)}</td><td data-l="Product">${esc(name(f.pid))}</td><td class="r money ${f.q < 0 ? 'neg' : 'pos'}" data-l="Change">${f.q > 0 ? '+' : ''}${qn(f.q)}</td>
+      <td class="r money ${f.val < 0 ? 'neg' : 'pos'}" data-l="Value">${rs(f.val)}</td><td data-l="Note"><small>${esc(f.note || '')}</small></td>
+      <td><button class="btn sm ghost" type="button" data-act="unfix" data-id="${f.id}" data-type="${f.type}">Undo</button></td></tr>`).join('')}
+    </tbody></table></div></div>`;
+}
+$('#fxProd').addEventListener('input', fixPreview);
+$('#fxCount').addEventListener('input', fixPreview);
+$('#fixForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const pid = +$('#fxProd').value, c = $('#fxCount').value;
+  if (!pid || c === '') return toast('Pick a product and type what you counted', true);
+  const d = r3(+c - appStock(pid));
+  if (!d) return toast('The app already shows that number. Nothing to fix.');
+  if (!confirmed($('#fxBtn'))) return toast(`${D.pmap.get(pid)?.name}: ${d < 0 ? qn(-d) + ' missing' : qn(d) + ' extra'}. Press again to fix the stock.`);
+  act($('#fxBtn'), async () => {
+    const r = await api('adjust', {method: 'POST', body: {productId: pid, counted: +c, date: $('#fxDate').value, reason: $('#fxReason').value}});
+    toast(`Stock fixed: ${D.pmap.get(pid)?.name} ${r.diff > 0 ? '+' : ''}${qn(r.diff)}`);
+    $('#fxCount').value = ''; $('#fxReason').value = '';
+    await load();
+  });
+});
 function renderCheck() {
   const m = new Map(S.products.map(p => [p.id, {name: p.name, q: 0}]));
   for (const b of S.batches) { const r = m.get(b.product_id); if (r) r.q += b.qty; }
-  for (const s of S.sales) { const r = m.get(s.product_id); if (r) r.q -= s.qty; }
+  for (const s of [...S.sales, ...(S.adjusts || [])]) { const r = m.get(s.product_id); if (r) r.q -= s.qty; }
   const rows = [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
   $('#chkCount').textContent = rows.length + ' products';
   $('#chkBody').innerHTML = !rows.length ? `<div class="empty"><b>No products yet</b>Add products in the Products tab.</div>`

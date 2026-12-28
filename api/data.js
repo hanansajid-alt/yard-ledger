@@ -8,7 +8,7 @@ export default route({
     const [products, batches, sales, heads, expenses] = await Promise.all([
       query(`SELECT id, name, created_at FROM products ORDER BY lower(name)`),
       query(`
-        SELECT b.id, b.product_id, b.total_cost, b.qty, b.delivered_on, b.note, b.created_at, b.edit_until,
+        SELECT b.id, b.product_id, b.total_cost, b.qty, b.delivered_on, b.note, b.is_adjust, b.created_at, b.edit_until,
                COALESCE(u.used, 0) AS used, u.last_sale
           FROM batches b
           LEFT JOIN (
@@ -18,7 +18,7 @@ export default route({
           ) u ON u.batch_id = b.id
          ORDER BY b.delivered_on DESC, b.id DESC`),
       query(`
-        SELECT s.id, s.product_id, s.qty, s.amount, s.sold_at, s.created_at, s.edit_until,
+        SELECT s.id, s.product_id, s.qty, s.amount, s.sold_at, s.kind, s.note, s.created_at, s.edit_until,
                COALESCE(json_agg(json_build_object('b', sp.batch_id, 'q', sp.qty) ORDER BY sp.batch_id)
                         FILTER (WHERE sp.batch_id IS NOT NULL), '[]') AS parts
           FROM sales s LEFT JOIN sale_parts sp ON sp.sale_id = s.id

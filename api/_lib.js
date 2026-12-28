@@ -98,6 +98,13 @@ ALTER TABLE expenses ALTER COLUMN edit_until SET DEFAULT now() + interval '24 ho
 
 -- optional note on a delivery (e.g. "return", "new stock")
 ALTER TABLE batches  ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '';
+
+-- stock fixes after counting the shop: a shortage is a "sale" of kind 'adjust'
+-- (no money, takes units out of the batches); units found extra are a batch
+-- marked is_adjust. Neither counts as a sale or as stock bought.
+ALTER TABLE sales    ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'sale';
+ALTER TABLE sales    ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '';
+ALTER TABLE batches  ADD COLUMN IF NOT EXISTS is_adjust BOOLEAN NOT NULL DEFAULT false;
 `;
 
 let schemaReady;
