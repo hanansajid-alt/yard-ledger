@@ -563,6 +563,34 @@ dialog .row{display:flex;gap:10px;justify-content:flex-end;margin-top:6px}
 #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(20px);background:var(--ink);color:var(--bg);padding:12px 18px;border-left:5px solid var(--yellow);font-size:14px;opacity:0;pointer-events:none;transition:.2s;z-index:50;max-width:calc(100vw - 32px)}
 #toast.on{opacity:1;transform:translateX(-50%)}
 #toast.err{border-left-color:var(--red)}
+
+/* ---------- phones ---------- */
+input[type=checkbox],input[type=radio]{width:20px;height:20px;padding:0;vertical-align:-4px;margin:0 8px 0 0;accent-color:var(--navy)}
+.ren{min-width:0}.ren input{min-width:0}
+@media(max-width:640px){
+  main{padding:16px 12px 48px}
+  .panel{padding:16px 14px 14px}
+  .result{padding:16px 14px}
+  /* all tabs visible: they wrap into short rows instead of hiding off-screen */
+  nav.tabs{flex-wrap:wrap;gap:6px;overflow:visible;border-bottom:0;margin-bottom:18px}
+  nav.tabs a{padding:8px 11px;font-size:12px;letter-spacing:.03em;border:1.5px solid var(--line);border-radius:999px;margin:0;background:var(--paper)}
+  nav.tabs a[aria-current]{background:var(--navy);border-color:var(--navy);color:#fff}
+  /* stacked tables: label and value side by side in a grid, so long labels wrap instead of running into the number */
+  .stack td{display:flex!important;flex-wrap:wrap;align-items:baseline;column-gap:6px;padding:4px 12px!important;overflow-wrap:anywhere}
+  .stack td::before{position:static!important;flex:0 0 36%;max-width:36%;width:auto!important;padding:0 6px 0 0!important;line-height:1.35;white-space:normal;overflow-wrap:anywhere}
+  .stack td>*{min-width:0}
+  /* profit box: label on one line, the whole amount on the next, never split */
+  .sum{grid-template-columns:1fr auto;font-size:15px}
+  .sum dd{white-space:nowrap;padding-left:10px}
+  .sum .eq{font-size:18px}.sum .eq dt{font-size:15px}
+  .ren{flex-wrap:wrap}.ren input{flex:1 1 160px}.ren .btn{flex:none}
+  .stat b{font-size:21px}
+  .sechead{flex-wrap:wrap;gap:8px}
+}
+@media(max-width:380px){
+  .sum{font-size:14px}.sum .eq{font-size:16px}.sum dd{padding-left:6px}
+  nav.tabs a{padding:7px 9px;font-size:11.5px}
+}
 </style>
 <dialog id="edlg">
   <form id="edForm" method="dialog">
