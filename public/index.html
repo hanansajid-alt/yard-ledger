@@ -1168,7 +1168,9 @@ async function sendVoice(blob) {
   voice.busy = true; micUi('busy', 'Reading your voice… this takes about 10–40 seconds.');
   try {
     const r = await api('voice', {method: 'POST', body: {audio: await toB64(blob), mime: blob.type, today: today()}});
-    applyVoice(r); micUi('idle', `Done. Check the rows below${r.lines.some(l => l.doubt || !l.productId) ? ' — yellow ones need a look' : ''}, then press Record sale(s).`);
+    applyVoice(r);
+    micUi('idle', !r.lines.length ? '⚠ No sales were heard. Speak close to the phone in a quiet place, then press Try again or record again.'
+      : `Done. Check the rows below${r.lines.some(l => l.doubt || !l.productId) ? ' — yellow ones need a look' : ''}, then press Record sale(s).`);
   } catch (e) {
     micUi('idle', '⚠ ' + e.message + ' Your recording is kept: press Try again.');
   } finally { voice.busy = false; }

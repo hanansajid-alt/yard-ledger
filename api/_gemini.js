@@ -109,6 +109,24 @@ async function generate(body, { budget = 105000 } = {}) {
   throw last || new HttpError(504, 'Google took too long to answer.');
 }
 
+// Admin test helper: make a spoken recording of a register with Gemini text-to-speech.
+export async function speak(text) {
+  const tts = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts', 'gemini-3.1-flash-tts-preview', 'gemini-2.5-flash-preview-tts'];
+  let last;
+  for (const m of tts) {
+    const r = await gfetch(`/models/${m}:generateContent`, { method: 'POST', body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text }] }],
+      generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Charon' } } } },
+    }) }, 60000).catch(e => e);
+    if (r instanceof Error) { last = r.message; continue; }
+    const j = await r.json().catch(() => ({}));
+    const part = j.candidates?.[0]?.content?.parts?.find(p => p.inlineData || p.inline_data);
+    if (r.ok && part) { const d = part.inlineData || part.inline_data; return { model: m, mime: d.mimeType || d.mime_type, data: d.data }; }
+    last = `${m}: ${r.status} ${j.error?.message || ''}`.slice(0, 200);
+  }
+  throw new HttpError(502, 'Text-to-speech failed: ' + last);
+}
+
 // Step-by-step check for the admin: how long listing the models takes and what each model answers.
 export async function diagnose(pick) {
   const out = { keySet: geminiReady(), tries: [] };
@@ -148,6 +166,7 @@ const SYSTEM = `You turn a shopkeeper's spoken sales register into sale rows.
 The shop is "Mian", a construction-materials store in Bahawalpur, Pakistan. The speaker reads the day's register aloud, line by line, in Urdu / Punjabi / Hindi mixed with English: product, quantity, and the TOTAL amount in rupees for that line.
 
 Rules:
+0. First decide if a person is actually speaking in the recording. If it is silence, noise, music, a tone or speech you cannot make out, set speech = false, transcript = "" and lines = []. Never make up a row: every row must come from words that were really spoken. Only use the product list to recognise names you actually heard.
 1. One row per sale the speaker reads, in the order spoken. Never invent, merge or skip rows. The same product read twice gives two rows.
 2. product_id must come from the product list. Use the "also called" words. If unsure between two products, choose the likelier one and explain in doubt. If it matches nothing, product_id = null and doubt says what was heard.
 3. qty is in the product's own unit (bags, kg, feet, pieces…) — the recent examples show what is normal. amount is the TOTAL rupees for the row, not the price per unit. If the speaker gives a rate ("… ke hisaab se", "rate …", "fi bori …") instead of a total, set amount = qty × rate and say so in doubt.
@@ -163,6 +182,7 @@ Rules:
 const SCHEMA = {
   type: 'OBJECT',
   properties: {
+    speech: { type: 'BOOLEAN' },
     transcript: { type: 'STRING' },
     date: { type: 'STRING', nullable: true },
     said_total: { type: 'NUMBER', nullable: true },
@@ -182,8 +202,8 @@ const SCHEMA = {
       },
     },
   },
-  required: ['transcript', 'date', 'said_total', 'lines'],
-  propertyOrdering: ['transcript', 'date', 'said_total', 'lines'],
+  required: ['speech', 'transcript', 'date', 'said_total', 'lines'],
+  propertyOrdering: ['speech', 'transcript', 'date', 'said_total', 'lines'],
 };
 
 const num = v => Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 });
@@ -241,6 +261,9 @@ export async function readSales({ audio, mime, today }) {
   if (!text) throw new HttpError(502, cand?.finishReason === 'SAFETY' ? 'Gemini would not read this recording.' : 'Gemini sent back nothing.');
   let out; try { out = JSON.parse(text); } catch { throw new HttpError(502, 'Gemini\'s answer was cut off — if the recording was long, record in two parts.'); }
 
+  if (out.speech === false || !String(out.transcript || '').trim()) {
+    return { model, lines: [], date: null, saidTotal: null, transcript: '', noSpeech: true };
+  }
   const pos = v => (typeof v === 'number' && isFinite(v) && v > 0 ? Math.round(v * 1000) / 1000 : null);
   const lines = (Array.isArray(out.lines) ? out.lines : []).slice(0, 50).map(l => {
     const known = Number.isInteger(l.product_id) && ctx.ids.has(l.product_id);
