@@ -264,7 +264,7 @@ async function transcribe(audio, type) {
 export async function readSales({ audio, mime, today }, { textOnly = null } = {}) {
   if (!geminiReady()) throw new HttpError(503, 'Voice entry is not set up yet: GEMINI_API_KEY is missing in Vercel.');
   if (!textOnly && (typeof audio !== 'string' || audio.length < 200)) throw new HttpError(400, 'The recording is empty. Hold the phone closer and try again.');
-  if (audio.length > 4_000_000) throw new HttpError(413, 'The recording is too long. Record up to about 8 minutes at a time.');
+  if (!textOnly && audio.length > 4_000_000) throw new HttpError(413, 'The recording is too long. Record up to about 8 minutes at a time.');
   const type = textOnly ? 'text' : MIME[String(mime || '').split(';')[0].trim().toLowerCase()];
   if (!type) throw new HttpError(400, 'This browser recorded audio in a format Gemini can\'t read.');
   const day = /^\d{4}-\d{2}-\d{2}$/.test(today || '') ? today : new Date().toISOString().slice(0, 10);
