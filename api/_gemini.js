@@ -109,6 +109,18 @@ async function generate(body, { budget = 105000, only = null } = {}) {
   throw last || new HttpError(504, 'Google took too long to answer.');
 }
 
+// Admin test helper: what a model writes down for a recording, with a plain "transcribe" prompt.
+export async function transcribeWith(model, audio, mime) {
+  const type = MIME[String(mime || '').split(';')[0].trim().toLowerCase()];
+  const t0 = Date.now();
+  const r = await gfetch(`/models/${model}:generateContent`, { method: 'POST', body: JSON.stringify({
+    contents: [{ role: 'user', parts: [{ inline_data: { mime_type: type, data: audio } }, { text: 'Transcribe exactly what is said. If nobody speaks, reply with nothing.' }] }],
+  }) }, 60000).catch(e => e);
+  if (r instanceof Error) return { error: r.message, ms: Date.now() - t0 };
+  const j = await r.json().catch(() => ({}));
+  return { status: r.status, ms: Date.now() - t0, text: j.candidates?.[0]?.content?.parts?.map(p => p.text || '').join(''), error: j.error?.message };
+}
+
 // Admin test helper: make a spoken recording of a register with Gemini text-to-speech.
 export async function speak(text) {
   const tts = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts', 'gemini-3.1-flash-tts-preview', 'gemini-2.5-flash-preview-tts'];
