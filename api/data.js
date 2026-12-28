@@ -18,7 +18,7 @@ export default route({
           ) u ON u.batch_id = b.id
          ORDER BY b.delivered_on DESC, b.id DESC`),
       query(`
-        SELECT s.id, s.product_id, s.qty, s.amount, s.sold_at, s.kind, s.note, s.created_at, s.edit_until,
+        SELECT s.id, s.product_id, s.qty, s.amount, s.sold_at, s.kind, s.note, s.pending, s.created_at, s.edit_until,
                COALESCE(json_agg(json_build_object('b', sp.batch_id, 'q', sp.qty) ORDER BY sp.batch_id)
                         FILTER (WHERE sp.batch_id IS NOT NULL), '[]') AS parts
           FROM sales s LEFT JOIN sale_parts sp ON sp.sale_id = s.id

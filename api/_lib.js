@@ -105,6 +105,8 @@ ALTER TABLE batches  ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '';
 ALTER TABLE sales    ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'sale';
 ALTER TABLE sales    ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '';
 ALTER TABLE batches  ADD COLUMN IF NOT EXISTS is_adjust BOOLEAN NOT NULL DEFAULT false;
+-- a shortage "under check": out of stock, but not taken off profit until it is explained
+ALTER TABLE sales    ADD COLUMN IF NOT EXISTS pending BOOLEAN NOT NULL DEFAULT false;
 `;
 
 let schemaReady;

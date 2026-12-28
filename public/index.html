@@ -312,6 +312,7 @@ tfoot td{font-weight:600;border-top:2px solid var(--ink)}
       <div><label class="lbl" for="fxCount">Counted in shop</label><input id="fxCount" type="number" inputmode="decimal" step="any" min="0" required></div>
       <div><label class="lbl" for="fxDate">Date of count</label><input id="fxDate" type="date" required></div>
       <div class="wide"><label class="lbl" for="fxReason">Reason / note (optional)</label><input id="fxReason" maxlength="160" placeholder="e.g. counted after closing, difference not found yet"></div>
+      <label class="wide small"><input type="checkbox" id="fxPending" checked> If units are missing: keep them <b>under check</b> — out of stock, but not taken off profit until you find out where they went</label>
     </div>
     <p class="fxinfo" id="fxInfo"></p>
     <button class="btn y" id="fxBtn">Fix stock</button>
@@ -1279,6 +1280,9 @@ document.addEventListener('click', e => {
   const id = +btn.dataset.id, a = btn.dataset.act;
   if (a === 'logsale') openDlg(id);
   else if (a === 'moreclosed') { ui.showAllClosed = true; renderStock(); }
+  else if (a === 'fixmode') {
+    act(btn, async () => { await api('adjust', {method: 'PATCH', body: {id, pending: btn.dataset.pending === '1'}}); toast(btn.dataset.pending === '1' ? 'Under check — not taken off profit' : 'Counted as a loss in Monthly'); await load(); });
+  }
   else if (a === 'unfix') {
     if (!confirmed(btn)) return toast('Press Undo again to put these units back as the app had them.');
     act(btn, async () => { await api(`adjust?id=${id}&type=${btn.dataset.type}`, {method: 'DELETE'}); toast('Stock fix undone'); await load(); });
@@ -1315,10 +1319,12 @@ function noCostAmt(m) {
 }
 // Stock fixes in a month, valued at the average purchase price: missing units are a loss (−), extra units a gain (+).
 function stockFixValue(m) {
-  const lost = (S.adjusts || []).filter(s => dayOf(s.sold_at).startsWith(m)).reduce((a, s) => a + (D.saleCost.get(s.id) || 0), 0);
+  const lost = (S.adjusts || []).filter(s => !s.pending && dayOf(s.sold_at).startsWith(m)).reduce((a, s) => a + (D.saleCost.get(s.id) || 0), 0);
   const found = S.batches.filter(b => b.is_adjust && String(b.delivered_on).startsWith(m)).reduce((a, b) => a + b.total_cost, 0);
   return found - lost;
 }
+// Shortages "under check": out of stock but not taken off profit (shown for information).
+const underCheck = m => (S.adjusts || []).filter(s => s.pending && dayOf(s.sold_at).startsWith(m)).map(s => ({q: s.qty, name: D.pmap.get(s.product_id)?.name || '—', v: D.saleCost.get(s.id) || 0}));
 function monthDays(m) {
   const [y, mo] = m.split('-').map(Number);
   let last = new Date(y, mo, 0).getDate();
@@ -1377,6 +1383,7 @@ function renderMonthly() {
         ${fix ? `<dt>${fix < 0 ? '− Stock found missing (count)' : '+ Stock found extra (count)'}</dt><dd class="${fix < 0 ? 'neg' : 'pos'}">${rs(Math.abs(fix))}</dd>` : ''}
         <dt class="eq">= Net profit</dt><dd class="eq ${net >= 0 ? 'pos' : 'neg'}">${rs(net)}</dd>
       </dl>
+      ${underCheck(m).map(u => `<p class="verdict">🔎 Under check, not in this profit: ${esc(u.name)} ${qn(u.q)} missing (about ${rs(u.v)}). See Stock Check → Stock fixes.</p>`).join('')}
       <p class="verdict">Profit on sales = what customers paid − what those same items cost you (the product's average purchase price). Stock still lying in the shop is not counted as spending here.${tot.noCost ? ` ${tot.noCost} sale${tot.noCost > 1 ? 's were' : ' was'} saved without stock and ${tot.noCost > 1 ? 'are' : 'is'} not in the profit yet.` : ''}</p>
     </div>
 
@@ -1679,13 +1686,13 @@ function renderFixes() {
   if (!$('#fxDate').value) $('#fxDate').value = today();
   fixPreview();
   const name = id => D.pmap.get(id)?.name || '—';
-  const list = [...(S.adjusts || []).map(s => ({type: 'short', id: s.id, date: dayOf(s.sold_at), pid: s.product_id, q: -s.qty, val: -(D.saleCost.get(s.id) || 0), note: s.note})),
+  const list = [...(S.adjusts || []).map(s => ({type: 'short', id: s.id, date: dayOf(s.sold_at), pid: s.product_id, q: -s.qty, val: -(D.saleCost.get(s.id) || 0), note: s.note, pending: s.pending})),
     ...S.batches.filter(b => b.is_adjust).map(b => ({type: 'extra', id: b.id, date: String(b.delivered_on).slice(0, 10), pid: b.product_id, q: b.qty, val: b.total_cost, note: b.note}))]
     .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
   $('#fixList').innerHTML = !list.length ? '' : `<div class="panel"><h2>Stock fixes</h2><div class="scroll"><table class="stack"><thead><tr><th>Date</th><th>Product</th><th class="r">Change</th><th class="r">Value</th><th>Note</th><th></th></tr></thead><tbody>
     ${list.map(f => `<tr><td data-l="Date">${fmtD(f.date)}</td><td data-l="Product">${esc(name(f.pid))}</td><td class="r money ${f.q < 0 ? 'neg' : 'pos'}" data-l="Change">${f.q > 0 ? '+' : ''}${qn(f.q)}</td>
-      <td class="r money ${f.val < 0 ? 'neg' : 'pos'}" data-l="Value">${rs(f.val)}</td><td data-l="Note"><small>${esc(f.note || '')}</small></td>
-      <td><button class="btn sm ghost" type="button" data-act="unfix" data-id="${f.id}" data-type="${f.type}">Undo</button></td></tr>`).join('')}
+      <td class="r money ${f.val < 0 ? 'neg' : 'pos'}" data-l="Value">${rs(f.val)}</td><td data-l="Note"><small>${f.pending ? '<b>🔎 Under check — not in profit.</b> ' : f.type === 'short' ? '<b>Counted as loss.</b> ' : ''}${esc(f.note || '')}</small></td>
+      <td>${f.type === 'short' ? `<button class="btn sm ghost" type="button" data-act="fixmode" data-id="${f.id}" data-pending="${f.pending ? 0 : 1}">${f.pending ? 'Count as loss' : 'Under check'}</button> ` : ''}<button class="btn sm ghost" type="button" data-act="unfix" data-id="${f.id}" data-type="${f.type}">Undo</button></td></tr>`).join('')}
     </tbody></table></div></div>`;
 }
 $('#fxProd').addEventListener('input', fixPreview);
@@ -1698,7 +1705,7 @@ $('#fixForm').addEventListener('submit', e => {
   if (!d) return toast('The app already shows that number. Nothing to fix.');
   if (!confirmed($('#fxBtn'))) return toast(`${D.pmap.get(pid)?.name}: ${d < 0 ? qn(-d) + ' missing' : qn(d) + ' extra'}. Press again to fix the stock.`);
   act($('#fxBtn'), async () => {
-    const r = await api('adjust', {method: 'POST', body: {productId: pid, counted: +c, date: $('#fxDate').value, reason: $('#fxReason').value}});
+    const r = await api('adjust', {method: 'POST', body: {productId: pid, counted: +c, date: $('#fxDate').value, reason: $('#fxReason').value, pending: $('#fxPending').checked}});
     toast(`Stock fixed: ${D.pmap.get(pid)?.name} ${r.diff > 0 ? '+' : ''}${qn(r.diff)}`);
     $('#fxCount').value = ''; $('#fxReason').value = '';
     await load();

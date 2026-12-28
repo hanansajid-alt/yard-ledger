@@ -19,6 +19,7 @@ export default route({
     const counted = nonNeg(body.counted, 'Counted quantity');
     const date = DATE_RE.test(body.date || '') ? body.date : new Date().toISOString().slice(0, 10);
     const reason = String(body.reason || '').trim().replace(/\s+/g, ' ').slice(0, 160);
+    const pending = body.pending === true;
     return tx(async c => {
       const p = await c.query(`SELECT name FROM products WHERE id = $1 FOR UPDATE`, [productId]);
       if (!p.rowCount) throw new HttpError(404, 'Product not found');
@@ -32,10 +33,10 @@ export default route({
       const at = new Date(date + 'T07:00:00.000Z');
       const note = `Stock count ${counted} (app showed ${before})${reason ? ' · ' + reason : ''}`;
       if (diff < 0) {
-        const s = await c.query(`INSERT INTO sales(product_id, qty, amount, sold_at, kind, note, edit_until) VALUES ($1,$2,0,$3,'adjust',$4, now()) RETURNING id`,
-          [productId, -diff, at, note]);
+        const s = await c.query(`INSERT INTO sales(product_id, qty, amount, sold_at, kind, note, pending, edit_until) VALUES ($1,$2,0,$3,'adjust',$4,$5, now()) RETURNING id`,
+          [productId, -diff, at, note, pending]);
         await settleShort(c, productId);
-        await log(c, `Stock fix: ${name} ${diff} on ${date} (counted ${counted}, app showed ${before})${reason ? ' · ' + reason : ''}`);
+        await log(c, `Stock fix: ${name} ${diff} on ${date} (counted ${counted}, app showed ${before})${pending ? ' · under check, not in profit' : ''}${reason ? ' · ' + reason : ''}`);
         return { id: s.rows[0].id, type: 'short', diff, before };
       }
       const last = await c.query(`SELECT total_cost / qty AS unit FROM batches WHERE product_id = $1 AND NOT is_adjust AND qty > 0 ORDER BY delivered_on DESC, id DESC LIMIT 1`, [productId]);
@@ -45,6 +46,18 @@ export default route({
       await settleShort(c, productId);
       await log(c, `Stock fix: ${name} +${diff} on ${date} (counted ${counted}, app showed ${before})${reason ? ' · ' + reason : ''}`);
       return { id: b.rows[0].id, type: 'extra', diff, before };
+    });
+  },
+
+  // Switch a shortage between "under check" (not taken off profit) and "count as loss".
+  PATCH: async (req, res, body) => {
+    const id = intId(body.id, 'stock fix');
+    const pending = body.pending === true;
+    return tx(async c => {
+      const r = await c.query(`UPDATE sales SET pending = $2 WHERE id = $1 AND kind = 'adjust' RETURNING qty, (SELECT name FROM products WHERE id = product_id) AS name`, [id, pending]);
+      if (!r.rowCount) throw new HttpError(404, 'Stock fix not found');
+      await log(c, `Stock fix ${r.rows[0].name} −${Number(r.rows[0].qty)}: ${pending ? 'under check (not in profit)' : 'counted as loss'}`);
+      return { ok: true };
     });
   },
 
