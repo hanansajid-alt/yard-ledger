@@ -22,7 +22,7 @@
 :root{
   --bg:#ebe7df;--paper:#f5f3ee;--ink:#1d222b;--muted:#6b6862;--line:#d8d3c8;
   --navy:#1b2a41;--navy-2:#263a5a;--btn:#1b2a41;--yellow:#f2b92b;--red:#b23a2b;--green:#1f6b3a;--field:#fff;
-  --warnbg:#fff4cc;--warnfg:#7a4100;--badbg:#fdeceb;--notebg:#fffbea;
+  --warnbg:#efe3bd;--warnfg:#5a3300;--badbg:#ecdcd6;--notebg:#e9e3d6;
   --head:'Oswald',Impact,sans-serif;--mono:'IBM Plex Mono',ui-monospace,monospace;--sans:'IBM Plex Sans',system-ui,sans-serif;
 }
 @media (prefers-color-scheme:dark){:root{
@@ -235,16 +235,17 @@ nav.tabs a[aria-current]{color:var(--ink);border-bottom-color:var(--yellow)}
 .saleacts{display:flex;gap:12px;flex-wrap:wrap;margin-top:16px}
 .saletotal{margin-left:auto;align-self:center;font:500 15px var(--mono)}
 .srow .info{white-space:pre-line;font:14px/1.5 var(--sans);margin-top:0}
-.srow.flag{background:var(--warnbg);box-shadow:0 0 0 8px var(--warnbg);border-left:4px solid var(--yellow);border-radius:2px}
+.srow.flag{background:var(--warnbg);box-shadow:0 0 0 8px var(--warnbg);border-left:4px solid #c9952a;border-radius:2px}
 .voice{display:flex;gap:10px;flex-wrap:wrap;align-items:center;border:1.5px dashed var(--line);padding:12px 14px;margin:0 0 16px;border-radius:4px}
 .voice .btn.mic{background:var(--navy)}
 .voice .btn.mic.rec{background:var(--red);animation:pulse 1.2s ease-in-out infinite}
 @keyframes pulse{50%{opacity:.7}}
 #micStatus{flex:1 1 220px;font-size:15px;color:var(--ink)}
-.vsum{border-left:5px solid var(--yellow);background:var(--notebg);color:var(--ink);padding:12px 16px;margin:0 0 16px;font-size:16px;line-height:1.6}
-.vsum.bad{border-left-color:var(--red);background:var(--badbg)}
-.vsum details{margin-top:8px}.vsum summary{cursor:pointer;color:var(--ink);font-size:15px;text-decoration:underline}
-.vsum pre{white-space:pre-wrap;font:15px/1.6 var(--sans);margin:6px 0 0;max-height:260px;overflow:auto}
+.vsum{border-left:6px solid var(--yellow);background:#1f2d44;color:#ece8df;padding:14px 18px;margin:0 0 16px;font-size:17px;line-height:1.65;border-radius:4px}
+.vsum.bad{border-left-color:#e0604c}
+.vsum .w{color:#f5c451;font-weight:600}
+.vsum details{margin-top:8px}.vsum summary{cursor:pointer;color:#ece8df;font-size:16px;text-decoration:underline}
+.vsum pre{white-space:pre-wrap;font:16px/1.65 var(--sans);margin:6px 0 0;max-height:280px;overflow:auto;color:#ece8df}
 </style>
 <section class="view" id="v-sale" hidden>
   <form class="panel" id="saleForm">
@@ -1198,9 +1199,10 @@ function applyVoice(r) {
     totNote = diff === 0 ? ` You said the total is ${rs(r.saidTotal)} — it matches ✓.` : ` ⚠ You said the total is ${rs(r.saidTotal)}, the rows add up to ${rs(sum)} (difference ${rs(Math.abs(diff))}).`;
   }
   const bad = flagged || (r.saidTotal && Math.abs(sum - r.saidTotal) >= 0.01) || dateNote.startsWith('⚠');
-  $('#voiceSum').innerHTML = `<div class="vsum${bad ? ' bad' : ''}"><b>🎤 ${added.length} row${added.length > 1 ? 's' : ''} added from your voice · ${rs(sum)}.</b>${esc(totNote)}
-    ${flagged ? `<br>${flagged} row${flagged > 1 ? 's' : ''} in yellow need a look. Changing anything in a row marks it as checked.` : ''}
-    ${dateNote ? `<br>${esc(dateNote)}` : ''}
+  const line = t => t.trim().startsWith('⚠') ? `<span class="w">${esc(t)}</span>` : esc(t);
+  $('#voiceSum').innerHTML = `<div class="vsum${bad ? ' bad' : ''}"><b>🎤 ${added.length} row${added.length > 1 ? 's' : ''} added from your voice · ${rs(sum)}.</b> ${line(totNote)}
+    ${flagged ? `<br><span class="w">⚠ ${flagged} row${flagged > 1 ? 's' : ''} in yellow need a look.</span> Changing anything in a row marks it as checked.` : ''}
+    ${dateNote ? `<br>${line(dateNote)}` : ''}
     <details><summary>What was heard</summary><pre>${esc(r.transcript)}</pre></details></div>`;
   renderRows();
 }
