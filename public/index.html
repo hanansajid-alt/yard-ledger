@@ -22,11 +22,13 @@
 :root{
   --bg:#ebe7df;--paper:#f5f3ee;--ink:#1d222b;--muted:#6b6862;--line:#d8d3c8;
   --navy:#1b2a41;--navy-2:#263a5a;--btn:#1b2a41;--yellow:#f2b92b;--red:#b23a2b;--green:#1f6b3a;--field:#fff;
+  --warnbg:#fff4cc;--warnfg:#7a4100;--badbg:#fdeceb;--notebg:#fffbea;
   --head:'Oswald',Impact,sans-serif;--mono:'IBM Plex Mono',ui-monospace,monospace;--sans:'IBM Plex Sans',system-ui,sans-serif;
 }
 @media (prefers-color-scheme:dark){:root{
   --bg:#15181d;--paper:#1f232a;--ink:#ebe7df;--muted:#a19d95;--line:#343943;
   --navy:#0f1724;--navy-2:#4a669a;--btn:#3a5583;--red:#ec7a68;--green:#6fcb8d;--field:#171a20;
+  --warnbg:#33290f;--warnfg:#ffcf70;--badbg:#3a2022;--notebg:#2a2616;
 }}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
@@ -222,27 +224,27 @@ nav.tabs a[aria-current]{color:var(--ink);border-bottom-color:var(--yellow)}
 .srow .x:hover{color:var(--red);border-color:var(--red);background:transparent}
 .srow .info{grid-column:1/-1;font:12px var(--mono);color:var(--muted);margin-top:-4px}
 .srow .info.bad{color:var(--red)}
-.shortnote{border:2px solid var(--red);background:#fff1f1;padding:10px 14px;margin:0 0 14px;border-radius:6px}.shortnote ul{margin:6px 0 6px 18px}.shortnote small{color:var(--muted)}
+.shortnote{border:2px solid var(--red);background:var(--badbg);color:var(--ink);padding:10px 14px;margin:0 0 14px;border-radius:6px}.shortnote ul{margin:6px 0 6px 18px}.shortnote small{color:var(--muted)}
 .neg{color:var(--red);font-weight:700}
 .profitrow .pos{color:#15803d;font-weight:700}
 .daynav{display:flex;gap:6px;align-items:center}.daynav input{flex:1;min-width:0}.daynav .btn{height:44px;padding:0 12px}
-.srow .info.warn{color:#b45309;font-weight:600;white-space:pre-line}
+.srow .info.warn{color:var(--warnfg);font-weight:600;white-space:pre-line}
 .srow .lbl{display:none}
 .srow:first-of-type .lbl{display:block}
 @media(max-width:640px){.srow{grid-template-columns:1fr 1fr 44px}.srow>div:first-child{grid-column:1/-1}.srow .lbl{display:block}}
 .saleacts{display:flex;gap:12px;flex-wrap:wrap;margin-top:16px}
 .saletotal{margin-left:auto;align-self:center;font:500 15px var(--mono)}
-.srow .info{white-space:pre-line}
-.srow.flag{background:#fff7d6;box-shadow:0 0 0 6px #fff7d6;border-radius:2px}
+.srow .info{white-space:pre-line;font:14px/1.5 var(--sans);margin-top:0}
+.srow.flag{background:var(--warnbg);box-shadow:0 0 0 8px var(--warnbg);border-left:4px solid var(--yellow);border-radius:2px}
 .voice{display:flex;gap:10px;flex-wrap:wrap;align-items:center;border:1.5px dashed var(--line);padding:12px 14px;margin:0 0 16px;border-radius:4px}
 .voice .btn.mic{background:var(--navy)}
 .voice .btn.mic.rec{background:var(--red);animation:pulse 1.2s ease-in-out infinite}
 @keyframes pulse{50%{opacity:.7}}
-#micStatus{flex:1 1 220px}
-.vsum{border-left:4px solid var(--yellow);background:#fffbea;padding:10px 14px;margin:0 0 16px;font-size:14px}
-.vsum.bad{border-left-color:var(--red);background:#fff1f1}
-.vsum details{margin-top:6px}.vsum summary{cursor:pointer;color:var(--muted);font-size:13px}
-.vsum pre{white-space:pre-wrap;font:12px/1.5 var(--mono);margin:6px 0 0;max-height:220px;overflow:auto}
+#micStatus{flex:1 1 220px;font-size:15px;color:var(--ink)}
+.vsum{border-left:5px solid var(--yellow);background:var(--notebg);color:var(--ink);padding:12px 16px;margin:0 0 16px;font-size:16px;line-height:1.6}
+.vsum.bad{border-left-color:var(--red);background:var(--badbg)}
+.vsum details{margin-top:8px}.vsum summary{cursor:pointer;color:var(--ink);font-size:15px;text-decoration:underline}
+.vsum pre{white-space:pre-wrap;font:15px/1.6 var(--sans);margin:6px 0 0;max-height:260px;overflow:auto}
 </style>
 <section class="view" id="v-sale" hidden>
   <form class="panel" id="saleForm">
