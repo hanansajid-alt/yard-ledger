@@ -4,6 +4,15 @@
   "functions": {
     "api/voice.js": {
       "maxDuration": 120
+    },
+    "api/weekly.js": {
+      "maxDuration": 60
     }
-  }
+  },
+  "crons": [
+    {
+      "path": "/api/weekly",
+      "schedule": "0 14 * * 5"
+    }
+  ]
 }

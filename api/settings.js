@@ -8,6 +8,7 @@ import {
 } from './_lib.js';
 import QRCode from 'qrcode';
 import { geminiReady, testGemini, DEFAULT_WORDS } from './_gemini.js';
+import { cleanPhone } from './_weekly.js';
 
 const slow = () => new Promise(r => setTimeout(r, 700));
 const checkNew = checkNewPassword;
@@ -16,6 +17,8 @@ async function state(req) {
   const s = await getSettings(true);
   const log = await query(`SELECT at, what FROM settings_log ORDER BY at DESC, id DESC LIMIT 20`);
   return { ...passwordInfo(s), totpOn: !!totpRec(s), recoveryEmail: s.recovery_email || '', emailReady: emailReady(),
+    weeklyRecipients: (s.weekly_recipients || []).map(x => ({ name: x.name, phone: x.phone, hasKey: !!x.key })),
+    weeklyLast: s.weekly_last || null,
     voiceReady: geminiReady(), voiceWords: s.voice_words ?? DEFAULT_WORDS, voiceWordsDefault: DEFAULT_WORDS, lockHours: await lockHours(), minLock: MIN_LOCK_HOURS, maxLock: MAX_LOCK_HOURS,
     verifiedUntil: await verifiedUntil(req), log: log.rows };
 }
@@ -90,6 +93,17 @@ export default route({
       if (!email) throw new HttpError(400, 'Save a recovery email first');
       await sendEmail(email, 'Mian ledger: test email', 'This is a test. Password-reset codes for the Mian ledger admin will come to this address.');
       const st = await state(req); st.testSent = maskEmail(email); return st;
+    } else if (a === 'weeklyRecipients') {
+      // [{name, phone, key}] — a blank key keeps the key already saved for that number
+      const cur = (await getSettings(true)).weekly_recipients || [];
+      const list = (Array.isArray(body.list) ? body.list : []).slice(0, 10).map(x => {
+        const phone = cleanPhone(x.phone);
+        if (!/^\+\d{10,15}$/.test(phone)) throw new HttpError(400, `Phone number "${String(x.phone).slice(0, 20)}" should look like +923001234567`);
+        const key = String(x.key || '').trim() || cur.find(c => c.phone === phone)?.key || '';
+        if (!/^[\w-]{3,40}$/.test(key)) throw new HttpError(400, `Add the CallMeBot key for ${phone}`);
+        return { name: String(x.name || '').trim().slice(0, 40) || phone, phone, key };
+      });
+      await setSetting('weekly_recipients', list, `Weekly WhatsApp numbers: ${list.length ? list.map(x => x.name).join(', ') : 'none'}`);
     } else if (a === 'voiceWords') {
       const w = String(body.words ?? '').replace(/\r/g, '').split('\n').map(l => l.trim()).filter(Boolean).join('\n');
       if (w.length > 8000) throw new HttpError(400, 'The word list is too long');

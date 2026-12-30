@@ -237,6 +237,9 @@ nav.tabs a[aria-current]{color:var(--ink);border-bottom-color:var(--yellow)}
 .fixgrid{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px;margin:10px 0}.fixgrid .wide{grid-column:1/-1}
 @media(max-width:640px){.fixgrid{grid-template-columns:1fr 1fr}.fixgrid>div:first-child{grid-column:1/-1}}
 .fxinfo{font-size:16px;font-weight:600;min-height:1.4em;margin:4px 0 12px}
+.weekpre{white-space:pre-wrap;font:15px/1.6 var(--sans);background:var(--field);border:1.5px solid var(--line);padding:12px 14px;margin:14px 0;max-height:460px;overflow:auto}
+.reclist{display:grid;gap:8px;margin:10px 0}.recrow{display:grid;grid-template-columns:1fr 1.3fr 1.2fr auto;gap:8px}
+@media(max-width:640px){.recrow{grid-template-columns:1fr 1fr}.recrow .btn{grid-column:2}}
 .srow .info{white-space:pre-line;font:14px/1.5 var(--sans);margin-top:0}
 .srow.flag{background:var(--warnbg);box-shadow:0 0 0 8px var(--warnbg);border-left:4px solid #c9952a;border-radius:2px}
 .voice{display:flex;gap:10px;flex-wrap:wrap;align-items:center;border:1.5px dashed var(--line);padding:12px 14px;margin:0 0 16px;border-radius:4px}
@@ -318,6 +321,17 @@ tfoot td{font-weight:600;border-top:2px solid var(--ink)}
     <button class="btn y" id="fxBtn">Fix stock</button>
   </form>
   <div id="fixList"></div>
+  <div class="panel" id="weekPanel" hidden>
+    <h2>Weekly stock report</h2>
+    <p class="small">Last Friday's stock, what came in, what was sold this week, and what is left now — for every product. It is sent on WhatsApp every Friday evening to the numbers in Settings, or share it yourself here.</p>
+    <button class="btn" type="button" id="weekShow">Show this week's report</button>
+    <div id="weekOut" hidden>
+      <pre class="weekpre" id="weekText"></pre>
+      <a class="btn y" id="weekWa" target="_blank" rel="noopener">Send on WhatsApp</a>
+      <button class="btn ghost" type="button" id="weekCopy">Copy</button>
+      <p class="small" id="weekLast"></p>
+    </div>
+  </div>
   <div id="chkBody"></div>
 </section>
 
@@ -534,6 +548,22 @@ tr.today td{box-shadow:inset 0 0 0 9999px color-mix(in srgb,var(--yellow) 14%,tr
         <button class="btn">Save words</button>
         <button class="btn ghost" type="button" id="voiceDefault" style="margin-left:6px">Put back default list</button>
         <button class="btn ghost" type="button" id="voiceTest" style="margin-left:6px">Test Gemini</button>
+      </form>
+
+      <form class="panel" id="weekForm" autocomplete="off">
+        <h2>Weekly WhatsApp report <span class="pill" id="weekPill"></span></h2>
+        <p>Every Friday evening (about 7 pm) the weekly stock report goes on WhatsApp to these numbers, free, through CallMeBot. Each number sets it up once, on its own phone:</p>
+        <ol class="small">
+          <li>Open <b>callmebot.com</b> (WhatsApp → Free API) and save the bot's phone number shown there in contacts. If the page says the bot is full, try again another day.</li>
+          <li>On WhatsApp send it: <b>I allow callmebot to send me messages</b></li>
+          <li>The bot replies with a key (a number). Type that key here next to the phone number.</li>
+        </ol>
+        <p class="small">CallMeBot's free service is meant for personal use, and messages can sometimes arrive late. You can always share the report yourself from Stock Check.</p>
+        <div class="reclist" id="recList"></div>
+        <button class="btn ghost" type="button" id="recAdd">+ Add number</button>
+        <button class="btn" style="margin-left:6px">Save numbers</button>
+        <button class="btn ghost" type="button" id="weekTest" style="margin-left:6px">Send test now</button>
+        <p class="small" id="weekStatus"></p>
       </form>
 
       <div class="panel">
@@ -1563,6 +1593,10 @@ function showSettings(st) {
   $('#recStatus').textContent = st.emailReady
     ? (st.testSent ? `Test email sent to ${st.testSent}. If it arrived, resets will work.` : 'Email sending is set up.')
     : 'Email sending is not set up yet: add RESEND_API_KEY in Vercel (see the access guide), then redeploy.';
+  renderRecipients(st.weeklyRecipients || []);
+  $('#weekPill').textContent = (st.weeklyRecipients || []).length ? 'on' : 'off'; $('#weekPill').classList.toggle('on', !!(st.weeklyRecipients || []).length);
+  const wl = st.weeklyLast;
+  $('#weekStatus').textContent = wl ? `Last Friday report: sent to ${wl.sent} of ${(wl.results || []).length} on ${fmtT(wl.at)}.${(wl.results || []).filter(x => !x.ok).map(x => ` ${x.name}: ${x.info}`).join('')}` : 'No Friday report sent yet.';
   $('#voicePill').textContent = st.voiceReady ? 'on' : 'off'; $('#voicePill').classList.toggle('on', !!st.voiceReady);
   if (document.activeElement !== $('#voiceWords')) $('#voiceWords').value = st.voiceWords || '';
   VOICE_DEFAULT = st.voiceWordsDefault || '';
@@ -1594,6 +1628,41 @@ $('#verifyForm').addEventListener('submit', e => {
 $('#recForm').addEventListener('submit', e => { e.preventDefault(); setAction(e.submitter, {action: 'recoveryEmail', email: $('#recEmail').value}, $('#recEmail').value.trim() ? 'Recovery email saved' : 'Recovery email removed'); });
 $('#recTest').addEventListener('click', e => setAction(e.currentTarget, {action: 'testEmail'}));
 let VOICE_DEFAULT = '';
+// ---------- WEEKLY REPORT ----------
+function recRow(r = {}) {
+  return `<div class="recrow"><input placeholder="Name (e.g. Abbu)" value="${esc(r.name || '')}" data-k="name" maxlength="40">
+    <input placeholder="+923001234567" value="${esc(r.phone || '')}" data-k="phone" inputmode="tel">
+    <input placeholder="${r.hasKey ? 'key saved — leave blank' : 'CallMeBot key'}" data-k="key" autocomplete="off">
+    <button class="btn sm ghost" type="button" data-rm>Remove</button></div>`;
+}
+function renderRecipients(list) {
+  if (document.activeElement && $('#recList').contains(document.activeElement)) return;
+  $('#recList').innerHTML = list.length ? list.map(recRow).join('') : recRow();
+}
+$('#recAdd').addEventListener('click', () => $('#recList').insertAdjacentHTML('beforeend', recRow()));
+$('#recList').addEventListener('click', e => { if (e.target.matches('[data-rm]')) e.target.closest('.recrow').remove(); });
+$('#weekForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const list = [...$('#recList').querySelectorAll('.recrow')].map(r => Object.fromEntries([...r.querySelectorAll('input')].map(i => [i.dataset.k, i.value.trim()])))
+    .filter(x => x.phone || x.name || x.key);
+  setAction(e.submitter, {action: 'weeklyRecipients', list}, 'Numbers saved');
+});
+$('#weekTest').addEventListener('click', e => act(e.currentTarget, async () => {
+  const r = await api('weekly', {method: 'POST', body: {}});
+  const ok = r.results.filter(x => x.ok).length;
+  $('#weekStatus').textContent = `Test: sent to ${ok} of ${r.results.length}.` + r.results.filter(x => !x.ok).map(x => ` ${x.name}: ${x.info}`).join('');
+  toast(ok ? `Test sent to ${ok} number${ok > 1 ? 's' : ''}` : 'Test not sent — see the note below the buttons', !ok);
+}));
+$('#weekShow').addEventListener('click', e => act(e.currentTarget, async () => {
+  const r = await api('weekly');
+  $('#weekText').textContent = r.text;
+  $('#weekWa').href = 'https://wa.me/?text=' + encodeURIComponent(r.text);
+  $('#weekLast').textContent = r.last ? `Last Friday report went to ${r.last.sent} number(s) on ${fmtT(r.last.at)}.` : '';
+  $('#weekOut').hidden = false;
+}));
+$('#weekCopy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('#weekText').textContent); toast('Report copied'); } catch { toast('Copy did not work — select the text and copy it', true); }
+});
 $('#voiceForm').addEventListener('submit', e => { e.preventDefault(); setAction(e.submitter, {action: 'voiceWords', words: $('#voiceWords').value}, 'Word list saved'); });
 $('#voiceDefault').addEventListener('click', () => { $('#voiceWords').value = VOICE_DEFAULT; toast('Default list put back — press Save words to keep it'); });
 $('#voiceTest').addEventListener('click', e => setAction(e.currentTarget, {action: 'voiceTest'}, 'Gemini works'));
@@ -1706,6 +1775,7 @@ function fixPreview() {
   $('#fxInfo').className = 'fxinfo ' + (d < 0 ? 'neg' : d > 0 ? 'pos' : '');
 }
 function renderFixes() {
+  $('#weekPanel').hidden = !isAdmin();
   if (!isAdmin()) { $('#fixForm').hidden = true; $('#fixList').innerHTML = ''; return; }
   $('#fixForm').hidden = false;
   const sel = $('#fxProd'), v = sel.value;
