@@ -1,6 +1,9 @@
-import { route, roleForPassword, setSession, getRole, HttpError } from './_lib.js';
+import { route, roleForPassword, setSession, clearSession, getRole, HttpError } from './_lib.js';
 
 export default route({
+  // Sign out (kept here so the app stays within Vercel's free limit of 12 functions).
+  DELETE: async (req, res) => { clearSession(req, res); return { ok: true }; },
+
   // Is this browser signed in, and as whom?
   GET: async (req) => { const role = await getRole(req); return { authed: !!role, role }; },
 

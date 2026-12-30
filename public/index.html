@@ -1135,7 +1135,7 @@ $('#resetForm').addEventListener('submit', e => {
     } catch (err) { $('#rsErr').textContent = err.message; }
   });
 });
-$('#logout').addEventListener('click', () => act($('#logout'), async () => { await api('logout', {method: 'POST'}); S = {products: [], batches: [], sales: [], expenseHeads: [], expenses: []}; derive(); setRole(null); showLogin(); }));
+$('#logout').addEventListener('click', () => act($('#logout'), async () => { await api('login', {method: 'DELETE'}); S = {products: [], batches: [], sales: [], expenseHeads: [], expenses: []}; derive(); setRole(null); showLogin(); }));
 
 // ---------- events ----------
 $('#intake').addEventListener('submit', e => {
